@@ -86,6 +86,7 @@ void setup()
     if (!lvgl_port_init(board->getLCD(), board->getTouch())) { Serial.println("LVGL-Start fehlgeschlagen"); board = nullptr; return; }
 
     settingsLoad();
+    contactsLoad();
     netBegin();
 
     lvgl_port_lock(-1);

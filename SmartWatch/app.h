@@ -11,18 +11,21 @@ LV_FONT_DECLARE(font_de_28);
 LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
-struct Message { uint32_t id; String src, title, body; };
-// WhatsApp und Signal: Verlauf nur im Arbeitsspeicher, seit dem letzten Start der Uhr
+struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
+// WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; };
+struct ReplyWay { uint32_t id, at; };         // Mitteilung, über die das Handy noch eine Nachricht verschicken kann
 struct Chat {
     uint32_t uid; int app; String name;
-    uint32_t id; bool canReply;               // Gadgetbridge erlaubt pro Mitteilung eine Antwort
+    uint32_t id;                              // letzte Mitteilung
+    std::vector<ReplyWay> ways;               // neueste zuletzt; Gadgetbridge erlaubt pro Mitteilung eine Antwort
+    bool saved;                               // steht in der Kontaktdatei
     int unread;
     std::vector<ChatLine> lines;              // älteste zuerst
 };
 struct State {
-    std::vector<Chat> chats;                  // neueste zuerst
+    std::vector<Chat> chats;                  // alle Kontakte, zuletzt aktive zuerst
     std::vector<Message> messages;            // neueste zuerst
     String navText, navDistance, navEta, navAction;
     String artist, track; bool playing = false;
@@ -56,6 +59,14 @@ void bleSend(const String &json);             // eine Zeile an Gadgetbridge
 void gbHandleLine(const std::string &line);
 String jsonQuote(const String &s);
 void chatAppend(Chat &c, const String &text, bool mine);
+int  chatWays(Chat &c);                       // so viele Nachrichten lassen sich noch direkt verschicken
+uint32_t chatTakeWay(Chat &c);                // Mitteilungsnummer zum Antworten; 0 = keine
+void chatAdd(int app, const String &name);    // Kontakt ohne Verlauf
+
+// Kontakte (contacts.cpp)
+static const size_t MAX_CONTACTS = 150;
+void contactsLoad();
+bool contactSave(int app, const String &name);
 
 // Netzwerk und Dateien (net.cpp)
 void netBegin();

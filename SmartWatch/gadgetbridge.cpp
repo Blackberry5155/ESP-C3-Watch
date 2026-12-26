@@ -124,6 +124,28 @@ void chatAppend(Chat &c, const String &text, bool mine)
     c.lines.push_back({ text, mine, time(nullptr) });
     if (c.lines.size() > 30) c.lines.erase(c.lines.begin());
 }
+// Gadgetbridge merkt sich die Antwortwege der letzten 16 Mitteilungen und dabei höchstens 32 Aktionen (alle Apps
+// zusammen); ältere gehen verloren, ohne dass die Uhr es erfährt. Deshalb hier mitzählen, eher zu vorsichtig.
+static uint32_t actionsSeen = 0;
+static void countActions(bool reply) { actionsSeen += reply ? 3 : 2; }
+int chatWays(Chat &c)
+{
+    while (!c.ways.empty() && actionsSeen - c.ways.front().at > 32) c.ways.erase(c.ways.begin());
+    return c.ways.size();
+}
+uint32_t chatTakeWay(Chat &c)
+{
+    if (!chatWays(c)) return 0;
+    uint32_t id = c.ways.back().id;
+    c.ways.pop_back();
+    return id;
+}
+static uint32_t nextUid = 1;
+void chatAdd(int app, const String &name)
+{
+    for (const Chat &c : state.chats) if (c.app == app && c.name == name) return;
+    if (state.chats.size() < MAX_CONTACTS) state.chats.push_back({ nextUid++, app, name, 0, {}, true, 0, {} });
+}
 // Liefert false, wenn das Handy nur dieselbe Mitteilung noch einmal geschickt hat
 static bool chatReceive(int app, uint32_t id, String name, String text, bool canReply)
 {
@@ -135,21 +157,28 @@ static bool chatReceive(int app, uint32_t id, String name, String text, bool can
     p = name.lastIndexOf(": ");                               // Gruppe: Absender
     if (p > 0) { text = name.substring(p + 2) + ": " + text; name = name.substring(0, p); }
 
-    Chat c = { 0, app, name, id, canReply, 0, {} };
+    name.replace('\n', ' ');
+    name.trim();
+
+    Chat c = { 0, app, name, id, {}, false, 0, {} };
     for (size_t i = 0; i < state.chats.size(); i++)
         if (state.chats[i].app == app && state.chats[i].name == name) {
             c = state.chats[i];
             state.chats.erase(state.chats.begin() + i);
             break;
         }
-    static uint32_t nextUid = 1;
     if (!c.uid) c.uid = nextUid++;
     bool repeated = !c.lines.empty() && c.lines.back().text == text && (c.id == id || c.lines.back().mine);
     c.id = id;
-    c.canReply = canReply;
+    if (canReply) {
+        for (size_t i = 0; i < c.ways.size(); i++) if (c.ways[i].id == id) { c.ways.erase(c.ways.begin() + i); break; }
+        c.ways.push_back({ id, actionsSeen });
+        if (!c.saved) c.saved = contactSave(app, name);        // nur echte Chats, keine Hinweise wie "Backup läuft"
+    }
     if (!repeated) { chatAppend(c, text, false); c.unread++; }
     state.chats.insert(state.chats.begin(), c);
-    if (state.chats.size() > 20) state.chats.pop_back();
+    if (state.chats.size() > 20) state.chats[20].lines.clear();     // Verlauf nur für die letzten 20
+    if (state.chats.size() > MAX_CONTACTS) state.chats.pop_back();
     return !repeated;
 }
 
@@ -170,6 +199,7 @@ void gbHandleLine(const std::string &line)
     Serial.printf("GB: %s\n", type.c_str());
 
     if (type == "notify") {
+        countActions(f["reply"] == "true");
         if (f["src"] == "Maps" || f["src"] == "Google Maps") {
             state.navText = f["title"]; state.navDistance = f["body"];
             state.navEta = ""; state.navAction = "";
@@ -179,11 +209,11 @@ void gbHandleLine(const std::string &line)
         removeMessage(id);
         String title = f["title"].length() ? f["title"] : (f["sender"].length() ? f["sender"] : f["tel"]);
         if (f["subject"].length()) title += " - " + f["subject"];
-        state.messages.insert(state.messages.begin(), { id, f["src"], title, f["body"] });
-        if (state.messages.size() > 20) state.messages.pop_back();
         int app = chatApp(f["src"]);
-        bool fresh = true;
-        if (app != APP_NONE && title.length() && !title.startsWith("WhatsApp") && title != "Signal")
+        bool fresh = true, chat = app != APP_NONE && title.length() && !title.startsWith("WhatsApp") && title != "Signal";
+        state.messages.insert(state.messages.begin(), { id, f["src"], title, f["body"], chat, !chat });
+        if (state.messages.size() > 20) state.messages.pop_back();
+        if (chat)
             fresh = chatReceive(app, id, title, f["body"].length() ? f["body"] : String("(Emoji, Bild oder Sprachnachricht)"),
                                 f["reply"] == "true");
         uiMessagesChanged();

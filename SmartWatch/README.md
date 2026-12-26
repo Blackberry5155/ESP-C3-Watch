@@ -10,7 +10,12 @@ Arduino IDE: **ESP32S3 Dev Module**, PSRAM **OPI PSRAM**, Flash Size **16MB**, P
 5. Wetter braucht eine Wetter-App, die Gadgetbridge beliefert (z. B. Breezy Weather).
 
 ## Bedienung
-Wischen nach links/rechts: Uhr, Nachrichten, Gemini, Navigation, Tempo, Musik, Stoppuhr/Timer, Mehr, Einstellungen.
+- **Apps:** auf dem Zifferblatt zur Seite wischen, dann eine App antippen.
+- **Zifferblatt:** überall nach unten wischen. In einer Liste zuerst bis ganz nach oben scrollen.
+- **Zurück:** nach rechts wischen.
+- Anruf, Tastatur, Aufnahme und Update lassen sich nicht wegwischen, dort die Tasten benutzen.
+- Oben rechts steht der Akku (auf dem Zifferblatt links im Ring), links davon ein blauer Punkt, solange etwas ungelesen ist.
+
 Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen, Nachrichten und Anrufe schalten es nicht ein.
 Bei Nachrichten, Anrufen, Timer, Navigationsanweisungen, Tagesziel und Handysuche vibriert die Uhr (abschaltbar unter **Einstellungen → Vibration**). Dafür muss ein Vibrationsmotor an den Lötpunkten P1/P2 angeschlossen sein.
 Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
@@ -18,9 +23,10 @@ Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
 **Tempo:** kommt vom GPS des Handys. In Gadgetbridge in den Geräteeinstellungen das Teilen der Handy-GPS-Daten einschalten und den Standortzugriff erlauben.
 
 ## WhatsApp und Signal
-Auf der Seite **Nachrichten** gibt es für beide Apps eine eigene Chat-Ansicht (Einzelchats und Gruppen).
+Die App **Nachrichten** zeigt alle Kontakte und Gruppen, die dir schon einmal geschrieben haben, zuletzt aktive zuerst (grün: WhatsApp, blau: Signal). Meldungen anderer Apps stehen oben unter **Mitteilungen**.
+- Kontakte bleiben in `/kontakte.txt` auf der SD-Karte gespeichert (höchstens 150). Das Telefonbuch vom Handy gibt Gadgetbridge nicht weiter.
 - Es erscheinen nur Nachrichten, die ankommen, während die Uhr verbunden ist. Der Verlauf ist nach einem Neustart leer.
-- Pro eingegangener Nachricht ist eine Antwort möglich (Vorgabe von Gadgetbridge).
+- Direkt senden geht pro eingegangener Nachricht einmal, auch später oder wenn sie am Handy schon weggewischt ist. Gadgetbridge merkt sich nur etwa die letzten 10 bis 16 Mitteilungen aller Apps; danach muss die Person zuerst wieder schreiben. Nach einem Neustart der Uhr ebenso.
 - **Antworten → Sprechen**: Die Uhr nimmt bis zu 60 Sekunden auf, Gemini macht Text daraus, und nach dem Prüfen geht er als normale Textnachricht weg. Dafür Gemini einrichten (unten).
 - Neue Chats beginnen, Bilder, Emojis und Sprachnachrichten als Tonaufnahme gehen nicht.
 - In Signal muss unter **Einstellungen → Benachrichtigungen → Anzeigen** „Name und Nachricht“ gewählt sein.

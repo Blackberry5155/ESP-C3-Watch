@@ -3,10 +3,11 @@
 #include <math.h>
 #include "app.h"
 
-enum Tile { T_CLOCK, T_MESSAGES, T_AI, T_NAV, T_SPEED, T_MUSIC, T_TIMER, T_MORE, T_SETTINGS, T_COUNT };
+enum Tile { T_CLOCK, T_MESSAGES, T_AI, T_NAV, T_SPEED, T_MUSIC, T_TIMER, T_MORE, T_SETTINGS, T_APPS, T_COUNT };
 static const int CX = 205, CY = 251;
 
-static lv_obj_t *tv, *tiles[T_COUNT];
+static lv_obj_t *tiles[T_COUNT], *lblTopBattery, *newDot;
+static int current = T_CLOCK;
 static lv_obj_t *lblStatus, *lblTime, *lblSec, *lblDate, *lblWeather, *batteryArc, *lblBattery, *lblCount, *hands[5], *lblSteps, *stepsArc;
 static lv_point_t handPts[5][2];
 static lv_obj_t *speedValue, *speedUnit, *speedInfo, *settingsList;
@@ -15,7 +16,7 @@ static void (*setBrightness)(int);
 static const uint32_t ACCENTS[ACCENT_COUNT] = { 0x3BD12F, 0xFF7A00, 0x2F9BFF, 0xFF3040 };
 static const char *ACCENT_NAMES[ACCENT_COUNT] = { "Grün", "Orange", "Blau", "Rot" };
 static const uint32_t CYAN = 0x22E6E0;
-static lv_obj_t *titles[T_COUNT], *dots[T_COUNT], *navArrow, *navHead, *navInfo;
+static lv_obj_t *titles[T_COUNT], *navArrow, *navHead, *navInfo;
 static lv_obj_t *mapImg, *mapDot, *mapHeading, *mapCredit, *mapZoom[2];
 static lv_point_t headingPts[2];
 static lv_point_t arrowPts[8], headPts[3];
@@ -98,8 +99,10 @@ static lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *fo
 }
 
 // ---------- Überlagerungen (Nachricht, Antworten, Anruf, WLAN ...) ----------
+static bool overlayLocked = false;                // Wischen schliesst sie nicht (Anruf, Tastatur, Aufnahme, Update)
 static void closeOverlay()
 {
+    overlayLocked = false;
     if (overlay) { lv_obj_del_async(overlay); overlay = nullptr; }
 }
 static lv_obj_t *openOverlay(const char *title)
@@ -113,6 +116,62 @@ static lv_obj_t *openOverlay(const char *title)
     return page(overlay, title);
 }
 static void onClose(lv_event_t *) { closeOverlay(); }
+
+// ---------- Seiten: Zifferblatt, Apps und die einzelnen Apps ----------
+static void onlyCurrent(lv_anim_t * = nullptr)
+{
+    for (int i = 0; i < T_COUNT; i++) if (i != current) lv_obj_add_flag(tiles[i], LV_OBJ_FLAG_HIDDEN);
+}
+static void showPage(int page, int fromX = 0, int fromY = 0)      // fromX/fromY: von dort hereinschieben
+{
+    if (page == current) return;
+    int old = current;
+    current = page;
+    for (lv_obj_t *t : tiles) { lv_anim_del(t, nullptr); lv_obj_set_pos(t, 0, 0); }
+    onlyCurrent();
+    lv_obj_clear_flag(tiles[page], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(tiles[page]);
+    if (page == T_CLOCK) updateClock();
+    if (!screenOn || (!fromX && !fromY)) return;
+    lv_obj_clear_flag(tiles[old], LV_OBJ_FLAG_HIDDEN);             // bleibt darunter sichtbar
+    lv_obj_set_pos(tiles[page], fromX, fromY);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, tiles[page]);
+    lv_anim_set_values(&a, fromX ? fromX : fromY, 0);
+    lv_anim_set_time(&a, 220);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, fromX ? [](void *o, int32_t v) { lv_obj_set_x((lv_obj_t *)o, v); }
+                                  : [](void *o, int32_t v) { lv_obj_set_y((lv_obj_t *)o, v); });
+    lv_anim_set_ready_cb(&a, onlyCurrent);
+    lv_anim_start(&a);
+}
+// Nach unten: Zifferblatt. Vom Zifferblatt zur Seite: Apps. In einer App nach rechts: zurück
+static void onGesture(lv_event_t *)
+{
+    lv_indev_t *touch = lv_indev_get_act();
+    lv_dir_t dir = lv_indev_get_gesture_dir(touch);
+    bool side = dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT;
+    int from = dir == LV_DIR_LEFT ? 410 : -410;
+    lv_obj_t *pressed = lv_indev_get_obj_act();
+    if (side && pressed && lv_obj_check_type(pressed, &lv_slider_class)) return;     // Regler schieben ist kein Zurückwischen
+    if (overlay) {
+        if (overlayLocked || (dir != LV_DIR_BOTTOM && dir != LV_DIR_RIGHT)) return;
+        closeOverlay();
+        if (dir == LV_DIR_BOTTOM) showPage(T_CLOCK, 0, -502);
+    } else if (dir == LV_DIR_BOTTOM && current != T_CLOCK) showPage(T_CLOCK, 0, -502);
+    else if (side && current == T_CLOCK) showPage(T_APPS, from);
+    else if (dir == LV_DIR_RIGHT) showPage(current == T_APPS ? T_CLOCK : T_APPS, from);
+    else return;
+    lv_indev_wait_release(touch);                                  // Taste unter dem Finger nicht auslösen
+}
+// Liste ganz oben: Wischen nach unten nicht als Scrollen behandeln, sonst käme die Geste nie an
+static void onTouch(lv_indev_drv_t *, uint8_t event)
+{
+    if (event != LV_EVENT_PRESSED) return;
+    for (lv_obj_t *o = lv_indev_get_obj_act(); o; o = lv_obj_get_parent(o))
+        if (lv_obj_has_flag(o, LV_OBJ_FLAG_SCROLLABLE)) lv_obj_set_scroll_dir(o, lv_obj_get_scroll_top(o) > 0 ? LV_DIR_VER : LV_DIR_BOTTOM);
+}
 
 void uiWake() { lv_disp_trig_activity(nullptr); }
 
@@ -152,6 +211,7 @@ static void askText(const char *title, TextDone done, const char *initial = "")
 {
     textDone = done;
     lv_obj_t *o = openOverlay(title);
+    overlayLocked = true;
     lv_obj_set_style_pad_hor(o, 4, 0);
     lv_obj_t *ta = lv_textarea_create(o);
     lv_obj_set_size(ta, 360, 120);
@@ -168,7 +228,7 @@ static void askText(const char *title, TextDone done, const char *initial = "")
 
 // ---------- Nachrichten ----------
 static uint32_t openId, openChat = 0;                       // openChat: Chat.uid oder 0
-static lv_obj_t *chatOverlay = nullptr, *chatButtons[APP_COUNT];
+static lv_obj_t *chatOverlay = nullptr;
 static const char *APP_NAMES[APP_COUNT] = { "WhatsApp", "Signal" };
 static const uint32_t APP_COLORS[APP_COUNT] = { 0x1E7F3C, 0x2C5FD0 };
 static void showChat(uint32_t uid);
@@ -189,8 +249,8 @@ static void sendReply(const String &text)
     if (openChat) {
         Chat *c = findChat(openChat);
         if (!c) return;
-        openId = c->id;
-        c->canReply = false;
+        openId = chatTakeWay(*c);
+        if (!openId) { showChat(openChat); return; }             // Sendeweg inzwischen verfallen
         chatAppend(*c, text, true);
     }
     bleSend("{\"t\":\"notify\",\"n\":\"REPLY\",\"id\":" + String(openId) + ",\"msg\":" + jsonQuote(text) + "}");
@@ -218,27 +278,23 @@ static void onDismiss(lv_event_t *)
 }
 // ---------- WhatsApp und Signal ----------
 static void onChatOpen(lv_event_t *e) { showChat((uint32_t)(uintptr_t)lv_event_get_user_data(e)); }
-static void onChatList(lv_event_t *e)
+static lv_obj_t *entry(lv_obj_t *parent, const String &title, const String &text, bool unread, uint32_t color, lv_event_cb_t cb, uint32_t user)
 {
-    int app = (int)(intptr_t)lv_event_get_user_data(e);
-    lv_obj_t *o = openOverlay(APP_NAMES[app]);
-    bool any = false;
-    for (Chat &c : state.chats) {
-        if (c.app != app) continue;
-        any = true;
-        lv_obj_t *b = button(o, "", onChatOpen, (void *)(uintptr_t)c.uid, 340, 0x1C1C1F);
-        lv_obj_set_height(b, 84);
-        lv_obj_set_style_radius(b, 22, 0);
-        lv_obj_t *t = lv_obj_get_child(b, 0);
-        lv_label_set_text(t, (c.unread ? c.name + " (" + String(c.unread) + ")" : c.name).c_str());
-        lv_obj_set_style_text_color(t, lv_color_hex(c.unread ? CYAN : 0xFFFFFF), 0);
-        lv_obj_t *s = label(b, ((c.lines.back().mine ? "Du: " : "") + c.lines.back().text).c_str(), &font_de_20, 0x999999);
-        for (lv_obj_t *l : { t, s }) { lv_label_set_long_mode(l, LV_LABEL_LONG_DOT); lv_obj_set_size(l, 300, 24); }
-        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
-        lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    }
-    if (!any) wrapped(o, "Noch keine Chats. Hier erscheinen Nachrichten, die ab jetzt am Handy ankommen.", &font_de_20, 0xBBBBBB);
-    button(o, "Zurück", onClose, nullptr, 320);
+    lv_obj_t *b = lv_btn_create(parent);
+    lv_obj_set_size(b, 350, 84);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x1C1C1F), 0);
+    lv_obj_set_style_radius(b, 22, 0);
+    lv_obj_set_style_border_side(b, LV_BORDER_SIDE_LEFT, 0);
+    lv_obj_set_style_border_width(b, 5, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(color), 0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)(uintptr_t)user);
+    lv_obj_t *t = label(b, title.c_str());
+    lv_obj_t *s = label(b, text.c_str(), &font_de_20, 0x999999);
+    for (lv_obj_t *l : { t, s }) { lv_label_set_long_mode(l, LV_LABEL_LONG_DOT); lv_obj_set_size(l, unread && l == t ? 285 : 310, 24); }
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    if (unread) lv_obj_align(box(b, 14, 14, 7, 0x2F9BFF, 0, 0), LV_ALIGN_TOP_RIGHT, 0, 5);
+    return b;
 }
 static void showChat(uint32_t uid)
 {
@@ -282,9 +338,10 @@ static void showChat(uint32_t uid)
         label(b, (String(when) + (m.mine ? " an Handy übergeben" : "")).c_str(), &font_de_20, 0xAAAAAA);
         last = line;
     }
-    if (!c->canReply) last = wrapped(list, "Antworten geht wieder nach der nächsten Nachricht.", &font_de_20, 0x999999);
+    int ways = chatWays(*c);
+    if (!ways) last = wrapped(list, ("Schreiben geht, sobald von " + c->name + " wieder eine Nachricht kommt.").c_str(), &font_de_20, 0x999999);
     lv_obj_t *r = row(o);
-    if (c->canReply) button(r, "Antworten", onReplyMenu, nullptr, 150, 0x1F5FAF);
+    if (ways) button(r, "Antworten", onReplyMenu, nullptr, 150, 0x1F5FAF);
     button(r, "Zurück", onClose, nullptr, 150);
     lv_obj_update_layout(o);
     if (last) lv_obj_scroll_to_view(last, LV_ANIM_OFF);
@@ -293,6 +350,7 @@ static void showChat(uint32_t uid)
 static void showMessage(const Message &m)
 {
     if (Chat *c = findChatById(m.id)) { showChat(c->uid); return; }
+    for (Message &x : state.messages) if (x.id == m.id) x.unread = false;
     openChat = 0;
     openId = m.id;
     lv_obj_t *o = openOverlay(m.src.length() ? m.src.c_str() : "Nachricht");
@@ -304,34 +362,37 @@ static void showMessage(const Message &m)
 }
 static void onOpenMessage(lv_event_t *e)
 {
-    size_t i = (size_t)lv_event_get_user_data(e);
-    if (i < state.messages.size()) showMessage(state.messages[i]);
+    uint32_t id = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    for (const Message &m : state.messages) if (m.id == id) { showMessage(m); uiMessagesChanged(); return; }
+    closeOverlay();                                               // inzwischen am Handy gelöscht
 }
-void uiMessagesChanged()
+static void onOthers(lv_event_t *)                               // Mitteilungen von allen anderen Apps
 {
-    for (int a = 0; a < APP_COUNT; a++) {
-        int unread = 0;
-        for (const Chat &c : state.chats) if (c.app == a) unread += c.unread;
-        setText(lv_obj_get_child(chatButtons[a], 0), (String(APP_NAMES[a]) + (unread ? " " + String(unread) : String())).c_str());
-    }
+    lv_obj_t *o = openOverlay("Mitteilungen");
+    for (const Message &m : state.messages)
+        if (!m.chat) entry(o, m.src + ": " + m.title, m.body, m.unread, ACCENTS[settings.accent], onOpenMessage, m.id);
+    button(o, "Zurück", onClose, nullptr, 320);
+}
+void uiMessagesChanged()                                         // Liste: andere Apps, dann alle Kontakte
+{
+    lv_coord_t scroll = lv_obj_get_scroll_y(msgList);
     lv_obj_clean(msgList);
-    if (state.messages.empty()) { label(msgList, "Keine Nachrichten", &font_de_20, 0x888888); return; }
-    for (size_t i = 0; i < state.messages.size(); i++) {
-        const Message &m = state.messages[i];
-        lv_obj_t *b = lv_btn_create(msgList);
-        lv_obj_set_size(b, 350, 84);
-        lv_obj_set_style_bg_color(b, lv_color_hex(0x1C1C1F), 0);
-        lv_obj_set_style_radius(b, 22, 0);
-        lv_obj_set_style_border_side(b, LV_BORDER_SIDE_LEFT, 0);
-        lv_obj_set_style_border_width(b, 5, 0);
-        lv_obj_set_style_border_color(b, lv_color_hex(ACCENTS[settings.accent]), 0);
-        lv_obj_add_event_cb(b, onOpenMessage, LV_EVENT_CLICKED, (void *)i);
-        lv_obj_t *t = label(b, (m.src + ": " + m.title).c_str());
-        lv_obj_t *s = label(b, m.body.c_str(), &font_de_20, 0x999999);
-        for (lv_obj_t *l : { t, s }) { lv_label_set_long_mode(l, LV_LABEL_LONG_DOT); lv_obj_set_size(l, 320, 24); }
-        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
-        lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    int others = 0;
+    bool unread = false;
+    String last;
+    for (const Message &m : state.messages) {
+        if (m.chat) continue;
+        if (!others++) last = m.src + ": " + m.title;
+        unread = unread || m.unread;
     }
+    if (others) entry(msgList, "Mitteilungen (" + String(others) + ")", last, unread, ACCENTS[settings.accent], onOthers, 0);
+    for (const Chat &c : state.chats)
+        entry(msgList, c.name, c.lines.empty() ? String(APP_NAMES[c.app]) : (c.lines.back().mine ? "Du: " : "") + c.lines.back().text,
+              c.unread, APP_COLORS[c.app], onChatOpen, c.uid);
+    if (state.chats.empty())
+        wrapped(msgList, "Noch keine Kontakte. Wer dir über WhatsApp oder Signal schreibt, erscheint hier und bleibt gespeichert.", &font_de_20, 0x888888);
+    lv_obj_update_layout(msgList);
+    lv_obj_scroll_to_y(msgList, scroll, LV_ANIM_OFF);
 }
 void uiNewMessage()
 {
@@ -347,9 +408,9 @@ void uiNewMessage()
     if (!overlay && !state.messages.empty()) showMessage(state.messages.front());
 }
 
-void uiShowClock() { closeOverlay(); lv_obj_set_tile_id(tv, T_CLOCK, 0, LV_ANIM_OFF); updateClock(); }
-void uiShowNav() { closeOverlay(); lv_obj_set_tile_id(tv, T_NAV, 0, LV_ANIM_OFF); }
-void uiShowMessages() { closeOverlay(); lv_obj_set_tile_id(tv, T_MESSAGES, 0, LV_ANIM_OFF); }
+void uiShowClock() { closeOverlay(); showPage(T_CLOCK); updateClock(); }
+void uiShowNav() { closeOverlay(); showPage(T_NAV); }
+void uiShowMessages() { closeOverlay(); showPage(T_MESSAGES); }
 
 void uiGoalReached()
 {
@@ -372,6 +433,7 @@ void uiCall(const String &cmd, const String &who)
     if (cmd == "incoming" || cmd == "outgoing") {
         lv_obj_t *o = openOverlay(cmd == "incoming" ? "Anruf" : "Ruft an...");
         callOverlay = overlay;
+        overlayLocked = true;
         wrapped(o, who.c_str(), &font_de_28);
         if (cmd == "incoming") button(o, "Annehmen", onCall, (void *)"ACCEPT", 320, 0x1E7F3C);
         button(o, cmd == "incoming" ? "Ablehnen" : "Auflegen", onCall,
@@ -427,12 +489,12 @@ void uiNavChanged()
     else lv_obj_add_flag(navEta, LV_OBJ_FLAG_HIDDEN);
     static bool wasActive = false;
     static String lastText;
-    if (active && !wasActive) lv_obj_set_tile_id(tv, T_NAV, 0, LV_ANIM_OFF);
+    if (active && !wasActive) showPage(T_NAV);
     if (active && (!wasActive || state.navText != lastText)) { uiWake(); vibrate(VIB_SHORT); }
     lastText = state.navText;
     wasActive = active;
 }
-bool uiMapVisible() { return screenOn && lv_tileview_get_tile_act(tv) == tiles[T_NAV]; }
+bool uiMapVisible() { return screenOn && current == T_NAV; }
 void uiMapChanged()                               // Karte, Positionspunkt und Hinweistext
 {
     bool map = mapShown() && state.hasPos, heading = map && state.course >= 0;
@@ -601,6 +663,7 @@ static void openRecorder(AiKind kind)
     if (!aiStartVoice(kind)) { uiAlert("Fehler", "Aufnahme nicht möglich."); return; }
     lv_obj_t *o = openOverlay(kind == AI_ASK ? "Frage sprechen" : "Antwort sprechen");
     recOverlay = overlay;
+    overlayLocked = true;
     recTime = wrapped(o, "Jetzt sprechen", &font_de_28, CYAN);
     recBar = lv_bar_create(o);
     lv_obj_set_size(recBar, 300, 24);
@@ -671,6 +734,7 @@ static void onUpdateMode(lv_event_t *)
     otaLabel = wrapped(o, "Bereit", &font_de_28, CYAN);
     button(o, "Beenden", onClose, nullptr, 320, 0x6B1F1F);
     otaOverlay = overlay;
+    overlayLocked = true;
     otaEnable(true);
 }
 
@@ -832,7 +896,7 @@ static void gpsPower(bool on)
 static void updateSpeed()
 {
     static bool wasConnected = false;
-    bool onSpeed = lv_tileview_get_tile_act(tv) == tiles[T_SPEED];
+    bool onSpeed = current == T_SPEED;
     bool wanted = screenOn && (onSpeed || uiMapVisible());
     if (wanted != state.gpsWanted || (bleConnected() && !wasConnected && wanted)) {
         state.gpsWanted = wanted;
@@ -977,6 +1041,89 @@ static void buildSettings()
     lv_obj_set_width(note, 320);
 }
 
+// ---------- Apps und obere Leiste ----------
+static void onApp(lv_event_t *e) { showPage((int)(intptr_t)lv_event_get_user_data(e)); }
+static void drawIcon(lv_event_t *e)               // Symbole, die es in der Schrift nicht gibt
+{
+    int app = (int)(intptr_t)lv_event_get_user_data(e);
+    lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_target(e), &a);
+    const lv_coord_t x = (a.x1 + a.x2) / 2, y = (a.y1 + a.y2) / 2;
+    if (app == T_AI) {                            // Stern mit vier Spitzen
+        lv_draw_rect_dsc_t d;
+        lv_draw_rect_dsc_init(&d);
+        d.bg_color = lv_color_white();
+        const lv_point_t tall[4] = { { x, (lv_coord_t)(y - 24) }, { (lv_coord_t)(x + 7), y }, { x, (lv_coord_t)(y + 24) }, { (lv_coord_t)(x - 7), y } };
+        const lv_point_t wide[4] = { { (lv_coord_t)(x - 24), y }, { x, (lv_coord_t)(y - 7) }, { (lv_coord_t)(x + 24), y }, { x, (lv_coord_t)(y + 7) } };
+        lv_draw_polygon(ctx, &d, tall, 4);
+        lv_draw_polygon(ctx, &d, wide, 4);
+        return;
+    }
+    lv_draw_arc_dsc_t arc;
+    lv_draw_arc_dsc_init(&arc);
+    arc.color = lv_color_white();
+    arc.width = 4;
+    lv_draw_line_dsc_t l;
+    lv_draw_line_dsc_init(&l);
+    l.color = lv_color_white();
+    l.width = 4;
+    l.round_start = l.round_end = 1;
+    const lv_point_t c = { x, y };
+    if (app == T_SPEED) {                         // Tacho
+        lv_draw_arc(ctx, &arc, &c, 22, 135, 45);
+        const lv_point_t tip = { (lv_coord_t)(x + 10), (lv_coord_t)(y - 10) };
+        lv_draw_line(ctx, &l, &c, &tip);
+    } else {                                      // Stoppuhr
+        lv_draw_arc(ctx, &arc, &c, 20, 0, 360);
+        const lv_point_t tip = { x, (lv_coord_t)(y - 11) }, side = { (lv_coord_t)(x + 7), y };
+        const lv_point_t k1 = { (lv_coord_t)(x - 5), (lv_coord_t)(y - 26) }, k2 = { (lv_coord_t)(x + 5), (lv_coord_t)(y - 26) };
+        lv_draw_line(ctx, &l, &c, &tip);
+        lv_draw_line(ctx, &l, &c, &side);
+        lv_draw_line(ctx, &l, &k1, &k2);
+    }
+}
+static void buildApps(lv_obj_t *t)
+{
+    struct App { int page; const char *name, *icon; uint32_t color; };
+    static const App APPS[] = {
+        { T_MESSAGES, "Nachrichten", LV_SYMBOL_ENVELOPE, 0x1F6FEB }, { T_AI, "Gemini", nullptr, 0x6A4BD8 },
+        { T_NAV, "Navigation", LV_SYMBOL_GPS, 0x1E8E4A },            { T_SPEED, "Tempo", nullptr, 0xC23B3B },
+        { T_MUSIC, "Musik", LV_SYMBOL_AUDIO, 0xD0427F },             { T_TIMER, "Stoppuhr", nullptr, 0xD9822B },
+        { T_MORE, "Mehr", LV_SYMBOL_LIST, 0x0F8B8D },                { T_SETTINGS, "Optionen", LV_SYMBOL_SETTINGS, 0x5A5A62 },
+    };
+    lv_obj_set_style_pad_top(t, 54, 0);
+    lv_obj_set_style_pad_hor(t, 16, 0);
+    lv_obj_set_flex_flow(t, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    for (const App &a : APPS) {
+        lv_obj_t *cell = lv_obj_create(t);
+        lv_obj_remove_style_all(cell);
+        lv_obj_set_size(cell, 126, 134);
+        lv_obj_clear_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(cell, onApp, LV_EVENT_CLICKED, (void *)(intptr_t)a.page);
+        lv_obj_t *icon = box(cell, 84, 84, LV_RADIUS_CIRCLE, a.color, 0, 0);
+        lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 0);
+        if (a.icon) lv_obj_center(label(icon, a.icon, &font_de_28));
+        else lv_obj_add_event_cb(icon, drawIcon, LV_EVENT_DRAW_MAIN_END, (void *)(intptr_t)a.page);
+        lv_obj_align(label(cell, a.name), LV_ALIGN_TOP_MID, 0, 90);
+    }
+}
+static void updateTopBar()                        // aus tick(): Akku und blauer Punkt, überall ausser auf dem Zifferblatt
+{
+    bool show = overlay || current != T_CLOCK, unread = false;
+    for (const Chat &c : state.chats) unread = unread || c.unread;
+    for (const Message &m : state.messages) unread = unread || m.unread;
+    auto visible = [](lv_obj_t *o, bool on) {
+        if (on == !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return;
+        if (on) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    };
+    setText(lblTopBattery, ((state.charging ? LV_SYMBOL_CHARGE " " : "") + String(max(state.battery, 0)) + "%").c_str());
+    visible(lblTopBattery, show && state.battery >= 0);
+    visible(newDot, show && unread);
+    lv_obj_align_to(newDot, lblTopBattery, LV_ALIGN_OUT_LEFT_MID, -8, 0);
+}
+
 // ---------- Takt: Anzeige, Timer, Display aus ----------
 static volatile bool bootPressed = false;
 static void pollBoot(void *)                      // alle 20 ms, unabhängig von LVGL: auch kurzes Drücken zählt
@@ -992,15 +1139,7 @@ static void tick(lv_timer_t *)
     static uint32_t lastSecond = 0;
     updateSpeed();
     updateRecorder();
-    lv_obj_t *act = lv_tileview_get_tile_act(tv);
-    static lv_obj_t *lastAct = nullptr;
-    if (act != lastAct) {                                   // Punkte unten
-        lastAct = act;
-        for (int i = 0; i < T_COUNT; i++) {
-            lv_obj_set_style_bg_color(dots[i], lv_color_hex(tiles[i] == act ? 0xFFFFFF : 0x55555A), 0);
-            lv_obj_set_width(dots[i], tiles[i] == act ? 18 : 8);
-        }
-    }
+    updateTopBar();
     int timeout = settings.saver ? min(settings.timeout, 10) : settings.timeout;
     if (otaOverlay) {                                       // Update-Modus: wach bleiben
         if (overlay != otaOverlay) { otaOverlay = nullptr; otaEnable(false); }
@@ -1028,7 +1167,7 @@ static void tick(lv_timer_t *)
         lastSecond = time(nullptr);
         updateClock();
         setText(wifiLabel, netStatus().c_str());
-        if (act == tiles[T_NAV]) uiMapChanged();
+        if (current == T_NAV) uiMapChanged();
     }
     uint32_t ms = swSum + (swRunning ? millis() - swStart : 0);
     char buf[16];
@@ -1059,20 +1198,27 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_disp_set_theme(nullptr, lv_theme_default_init(nullptr, lv_palette_main(LV_PALETTE_BLUE),
                       lv_palette_main(LV_PALETTE_ORANGE), true, &font_de_20));
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-    tv = lv_tileview_create(scr);
-    lv_obj_set_style_bg_color(tv, lv_color_black(), 0);
-    lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF);
-    for (int i = 0; i < T_COUNT; i++) tiles[i] = lv_tileview_add_tile(tv, i, 0, LV_DIR_HOR);
+    lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    for (lv_obj_t *&t : tiles) {
+        t = lv_obj_create(scr);
+        lv_obj_remove_style_all(t);
+        lv_obj_set_size(t, 410, 502);
+        lv_obj_set_style_bg_color(t, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+    }
+    onlyCurrent();
+    for (lv_obj_t *o : { scr, lv_layer_top() }) lv_obj_add_event_cb(o, onGesture, LV_EVENT_GESTURE, nullptr);
+    if (lv_indev_t *touch = lv_indev_get_next(nullptr)) touch->driver->feedback_cb = onTouch;
+    lblTopBattery = label(lv_layer_sys(), "");                // über allen Seiten; Ecke ist rund
+    lv_obj_align(lblTopBattery, LV_ALIGN_TOP_RIGHT, -58, 10);
+    newDot = box(lv_layer_sys(), 14, 14, 7, 0x2F9BFF, 0, 0);
 
     buildClock(tiles[T_CLOCK]);
 
     lv_obj_t *p = page(tiles[T_MESSAGES], "Nachrichten");
-    lv_obj_t *apps = row(p);
-    for (int a = 0; a < APP_COUNT; a++)
-        chatButtons[a] = button(apps, APP_NAMES[a], onChatList, (void *)(intptr_t)a, 165, APP_COLORS[a]);
     msgList = lv_obj_create(p);
     lv_obj_remove_style_all(msgList);
-    lv_obj_set_size(msgList, 362, 306);
+    lv_obj_set_size(msgList, 362, 380);
     lv_obj_set_flex_flow(msgList, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(msgList, 8, 0);
 
@@ -1177,17 +1323,11 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_obj_set_flex_align(settingsList, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(settingsList, 10, 0);
     buildSettings();
+    buildApps(tiles[T_APPS]);
 
-    // Seitentitel merken (Farbwechsel) und Seitenpunkte anlegen
+    // Seitentitel merken (Farbwechsel)
     for (int i = 0; i < T_COUNT; i++)
-        if (i != T_CLOCK && i != T_NAV) titles[i] = lv_obj_get_child(tiles[i], 0);
-    lv_obj_t *bar = lv_obj_create(scr);
-    lv_obj_remove_style_all(bar);
-    lv_obj_set_size(bar, LV_SIZE_CONTENT, 10);
-    lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(bar, 7, 0);
-    lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -6);
-    for (int i = 0; i < T_COUNT; i++) dots[i] = box(bar, 8, 8, 4, 0x55555A, 0, 0);
+        if (i != T_CLOCK && i != T_NAV && i != T_APPS) titles[i] = lv_obj_get_child(tiles[i], 0);
 
     uiMessagesChanged();
     uiNavChanged();
