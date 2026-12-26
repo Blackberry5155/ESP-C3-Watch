@@ -10,8 +10,9 @@ Arduino IDE: **ESP32S3 Dev Module**, PSRAM **OPI PSRAM**, Flash Size **16MB**, P
 5. Wetter braucht eine Wetter-App, die Gadgetbridge beliefert (z. B. Breezy Weather).
 
 ## Bedienung
-Wischen nach links/rechts: Uhr, Nachrichten, Navigation, Tempo, Musik, Stoppuhr/Timer, Mehr, Einstellungen.
-Das Display geht nach der eingestellten Zeit aus; Antippen weckt es.
+Wischen nach links/rechts: Uhr, Nachrichten, Gemini, Navigation, Tempo, Musik, Stoppuhr/Timer, Mehr, Einstellungen.
+Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen, Nachrichten und Anrufe schalten es nicht ein.
+Bei Nachrichten, Anrufen, Timer, Navigationsanweisungen, Tagesziel und Handysuche vibriert die Uhr (abschaltbar unter **Einstellungen → Vibration**). Dafür muss ein Vibrationsmotor an den Lötpunkten P1/P2 angeschlossen sein.
 Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
 
 **Tempo:** kommt vom GPS des Handys. In Gadgetbridge in den Geräteeinstellungen das Teilen der Handy-GPS-Daten einschalten und den Standortzugriff erlauben.
@@ -20,8 +21,19 @@ Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
 Auf der Seite **Nachrichten** gibt es für beide Apps eine eigene Chat-Ansicht (Einzelchats und Gruppen).
 - Es erscheinen nur Nachrichten, die ankommen, während die Uhr verbunden ist. Der Verlauf ist nach einem Neustart leer.
 - Pro eingegangener Nachricht ist eine Antwort möglich (Vorgabe von Gadgetbridge).
-- Neue Chats beginnen, Bilder, Emojis und Sprachnachrichten gehen nicht.
+- **Antworten → Sprechen**: Die Uhr nimmt bis zu 60 Sekunden auf, Gemini macht Text daraus, und nach dem Prüfen geht er als normale Textnachricht weg. Dafür Gemini einrichten (unten).
+- Neue Chats beginnen, Bilder, Emojis und Sprachnachrichten als Tonaufnahme gehen nicht.
 - In Signal muss unter **Einstellungen → Benachrichtigungen → Anzeigen** „Name und Nachricht“ gewählt sein.
+
+## Gemini einrichten
+Die Uhr fragt Gemini direkt über WLAN (unterwegs Handy-Hotspot, 2,4 GHz). Die Gemini-App am Handy gibt ihre Antworten nicht an andere Geräte weiter, darum braucht die Uhr einen eigenen API-Schlüssel.
+1. Auf **aistudio.google.com** anmelden und einen API-Schlüssel erstellen.
+2. An der Uhr **Mehr → Dateien** über WLAN oder Hotspot starten und die Seite am Handy oder PC öffnen.
+3. Den Schlüssel unter **Gemini** einfügen und speichern. Das Feld Modell bleibt leer (`gemini-flash-latest`).
+
+- Auf der Seite **Gemini** die Frage sprechen oder tippen. Rückfragen gehen, **Neu** beginnt ein neues Gespräch.
+- Fragen und Aufnahmen gehen an Google. Im Gratis-Tarif kann Google sie zur Verbesserung seiner Produkte verwenden.
+- Der Schlüssel liegt unverschlüsselt im Flash der Uhr. Geht die Uhr verloren, den Schlüssel im AI Studio löschen.
 
 ## Schritte
 Der Bewegungssensor der Uhr zählt, auch bei ausgeschaltetem Display. Oben auf dem Zifferblatt stehen die Schritte von heute, der blaue Ring zeigt das Tagesziel (`STEP_GOAL` in `app.h`, 10000).
@@ -47,10 +59,13 @@ Die Navigationsseite zeigt eine Karte von OpenStreetMap um die eigene Position (
 3. Am PC `tools/update.html` in Chrome oder Edge öffnen, die Datei `SmartWatch.ino.bin` wählen (nicht `merged`/`bootloader`).
 
 ## Stromsparen
-Ist das Display aus, gehen Panel und WLAN schlafen und der Prozessor läuft langsamer; Bluetooth bleibt verbunden.
+Ist das Display aus, gehen Panel, Touch und WLAN schlafen und der Prozessor läuft langsamer; Bluetooth bleibt verbunden.
 
 ## Grenzen
 - Google Maps: nur Abbiegehinweise vom Handy, keine Karte.
 - Antworten geht nur bei Nachrichten, die auch am Handy eine Antwortfunktion haben.
 - Dateien: einfache Webseite ohne Verschlüsselung, nur in vertrauten Netzen oder über den Hotspot nutzen.
 - Bluetooth ist ohne Kopplung: Ist kein Handy verbunden, kann sich ein fremdes Gerät in der Nähe verbinden.
+
+## Prüfen über USB
+Im seriellen Monitor: `a` prüft das Mikrofon 2 Sekunden lang, `v` vibriert, `b` wirkt wie die BOOT-Taste.

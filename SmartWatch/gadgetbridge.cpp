@@ -227,6 +227,7 @@ void gbHandleLine(const std::string &line)
     } else if (type == "is_gps_active") {
         bleSend(String("{\"t\":\"gps_power\",\"status\":") + (state.gpsWanted ? "true" : "false") + "}");
     } else if (type == "find") {
-        if (f["n"] == "true") uiAlert("Hier bin ich!", "Das Handy sucht die Uhr.");
+        if (f["n"] == "true") { uiAlert("Hier bin ich!", "Das Handy sucht die Uhr."); vibrate(VIB_ALARM); }
+        else vibrate(VIB_STOP);
     }
 }

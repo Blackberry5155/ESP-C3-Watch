@@ -37,6 +37,7 @@ void settingsLoad()
         else if (k == "saver") settings.saver = v;
         else if (k == "wifi") settings.wifi = v;
         else if (k == "popup") settings.popup = v;
+        else if (k == "vibration") settings.vibration = v;
     }
     f.close();
 }
@@ -49,7 +50,7 @@ bool settingsSave()
     size_t n = f.printf("brightness=%d\ntimeout=%d\naccent=%d\nseconds=%d\ndigital=%d\nhour24=%d\nmph=%d\n",
                         settings.brightness, settings.timeout, settings.accent, settings.seconds,
                         settings.digital, settings.hour24, settings.mph);
-    n += f.printf("saver=%d\nwifi=%d\npopup=%d\n", settings.saver, settings.wifi, settings.popup);
+    n += f.printf("saver=%d\nwifi=%d\npopup=%d\nvibration=%d\n", settings.saver, settings.wifi, settings.popup, settings.vibration);
     f.close();
     return n > 0;
 }

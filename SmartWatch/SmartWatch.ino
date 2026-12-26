@@ -57,6 +57,16 @@ static bool pmuRead(uint8_t reg, uint8_t &value)
     return pmu && i2c_master_transmit_receive(pmu, &reg, 1, &value, 1, 20) == ESP_OK;
 }
 
+void pmuRailOn(int aldo)
+{
+    static const uint8_t VOLTS[] = { 28, 28, 25, 13 };       // 3,3 / 3,3 / 3,0 / 1,8 V laut Schaltplan (0,5 V + n * 0,1 V)
+    uint8_t on;
+    if (!pmuRead(0x90, on) || (on & (1 << (aldo - 1)))) return;   // läuft schon: nichts verstellen
+    uint8_t volt[2] = { (uint8_t)(0x91 + aldo), VOLTS[aldo - 1] }, enable[2] = { 0x90, (uint8_t)(on | 1 << (aldo - 1)) };
+    if (i2c_master_transmit(pmu, volt, 2, 20) == ESP_OK) i2c_master_transmit(pmu, enable, 2, 20);
+    delay(5);
+}
+
 static void batteryTimer(lv_timer_t *)
 {
     uint8_t v;
@@ -82,6 +92,7 @@ void setup()
     pmuBegin();
     lv_timer_create(batteryTimer, 10000, nullptr);
     batteryTimer(nullptr);
+    vibrateBegin();
     if (stepsBegin()) lv_timer_create([](lv_timer_t *) { stepsPoll(); }, 3000, nullptr);
     uiBegin(screenPower, brightness);
     lvgl_port_unlock();

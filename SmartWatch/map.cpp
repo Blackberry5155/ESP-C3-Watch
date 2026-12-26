@@ -134,7 +134,7 @@ static void mapTask(void *)
         int left = (int)((lon + 180) / 360 * n) - MAP_W / 2;
         int top = (int)((1 - asinh(tan(r)) / M_PI) / 2 * n) - MAP_H / 2;
         bool moved = z != lastZ || left != lastLeft || top != lastTop;
-        bool canLoad = netConnected() && (int32_t)(millis() - retryAt) >= 0;
+        bool canLoad = netConnected() && aiPhase() != AI_WAITING && (int32_t)(millis() - retryAt) >= 0;
         if (!moved && !redraw && (complete || !canLoad)) {
             loading = false;
             if (millis() - lastLoad > 5000 && tls.connected()) tls.stop();   // rund 45 KB freigeben

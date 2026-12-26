@@ -3,7 +3,7 @@
 #include <math.h>
 #include "app.h"
 
-enum Tile { T_CLOCK, T_MESSAGES, T_NAV, T_SPEED, T_MUSIC, T_TIMER, T_MORE, T_SETTINGS, T_COUNT };
+enum Tile { T_CLOCK, T_MESSAGES, T_AI, T_NAV, T_SPEED, T_MUSIC, T_TIMER, T_MORE, T_SETTINGS, T_COUNT };
 static const int CX = 205, CY = 251;
 
 static lv_obj_t *tv, *tiles[T_COUNT];
@@ -21,7 +21,8 @@ static lv_point_t headingPts[2];
 static lv_point_t arrowPts[8], headPts[3];
 static lv_obj_t *msgList, *navDist, *navText, *navEta, *musicTrack, *musicArtist;
 static lv_obj_t *swLabel, *cdLabel, *wifiLabel;
-static lv_obj_t *overlay = nullptr, *blocker = nullptr;
+static lv_obj_t *overlay = nullptr;
+static lv_obj_t *aiList, *aiQuestion, *aiAnswer;
 static void (*setScreen)(bool);
 static bool screenOn = true, swRunning = false, cdRunning = false;
 static lv_timer_t *tickTimer;
@@ -147,7 +148,7 @@ static void onKey(lv_event_t *e)
     else if (!strcmp(key, LV_SYMBOL_OK)) { String t = lv_textarea_get_text(ta); closeOverlay(); textDone(t); }
     else lv_textarea_add_text(ta, key);
 }
-static void askText(const char *title, TextDone done)
+static void askText(const char *title, TextDone done, const char *initial = "")
 {
     textDone = done;
     lv_obj_t *o = openOverlay(title);
@@ -155,6 +156,7 @@ static void askText(const char *title, TextDone done)
     lv_obj_t *ta = lv_textarea_create(o);
     lv_obj_set_size(ta, 360, 120);
     lv_obj_set_style_text_font(ta, &font_de_20, 0);
+    lv_textarea_set_text(ta, initial);
     lv_obj_t *kb = lv_btnmatrix_create(o);
     lv_btnmatrix_set_map(kb, KB_LOWER);
     lv_obj_set_size(kb, 400, 250);
@@ -197,9 +199,11 @@ static void sendReply(const String &text)
 }
 static void onQuickReply(lv_event_t *e) { sendReply((const char *)lv_event_get_user_data(e)); }
 static void onTypeReply(lv_event_t *) { askText("Antwort", sendReply); }
+static void onSpeakReply(lv_event_t *);
 static void onReplyMenu(lv_event_t *)
 {
     lv_obj_t *o = openOverlay("Antworten");
+    button(o, "Sprechen", onSpeakReply, nullptr, 320, 0x1E7F3C);
     for (const char *r : REPLIES) button(o, r, onQuickReply, (void *)r, 320);
     button(o, LV_SYMBOL_KEYBOARD " Eigener Text", onTypeReply, nullptr, 320, 0x1F5FAF);
     button(o, "Abbrechen", onClose, nullptr, 320);
@@ -331,6 +335,7 @@ void uiMessagesChanged()
 }
 void uiNewMessage()
 {
+    vibrate(VIB_MESSAGE);
     if (!settings.popup) return;
     uiWake();
     // Ist genau dieser Chat offen, die neue Nachricht dort anzeigen
@@ -348,6 +353,7 @@ void uiShowMessages() { closeOverlay(); lv_obj_set_tile_id(tv, T_MESSAGES, 0, LV
 
 void uiGoalReached()
 {
+    vibrate(VIB_ALARM);
     if (!overlay) uiAlert("Tagesziel erreicht!", "Du bist heute " + String(STEP_GOAL) + " Schritte gegangen.");
 }
 
@@ -355,12 +361,14 @@ void uiGoalReached()
 static lv_obj_t *callOverlay = nullptr;
 static void onCall(lv_event_t *e)
 {
+    vibrate(VIB_STOP);
     const char *action = (const char *)lv_event_get_user_data(e);
     bleSend(String("{\"t\":\"call\",\"n\":\"") + action + "\"}");
     closeOverlay();
 }
 void uiCall(const String &cmd, const String &who)
 {
+    vibrate(cmd == "incoming" ? VIB_CALL : VIB_STOP);
     if (cmd == "incoming" || cmd == "outgoing") {
         lv_obj_t *o = openOverlay(cmd == "incoming" ? "Anruf" : "Ruft an...");
         callOverlay = overlay;
@@ -420,7 +428,7 @@ void uiNavChanged()
     static bool wasActive = false;
     static String lastText;
     if (active && !wasActive) lv_obj_set_tile_id(tv, T_NAV, 0, LV_ANIM_OFF);
-    if (active && (!wasActive || state.navText != lastText)) uiWake();     // neue Anweisung weckt
+    if (active && (!wasActive || state.navText != lastText)) { uiWake(); vibrate(VIB_SHORT); }
     lastText = state.navText;
     wasActive = active;
 }
@@ -562,6 +570,97 @@ static void onFindPhone(lv_event_t *e)
 {
     bool on = lv_event_get_user_data(e) != nullptr;
     bleSend(String("{\"t\":\"findPhone\",\"n\":") + (on ? "true" : "false") + "}");
+}
+
+// ---------- Gemini und gesprochene Antworten ----------
+static lv_obj_t *recOverlay = nullptr, *recTime, *recBar, *recButton;
+static String spoken;
+static void showAi(const char *question, const char *answer, uint32_t color = 0xFFFFFF)
+{
+    lv_label_set_text(aiQuestion, question);
+    lv_label_set_text(aiAnswer, answer);
+    lv_obj_set_style_text_color(aiAnswer, lv_color_hex(color), 0);
+    lv_obj_scroll_to_y(aiList, 0, LV_ANIM_OFF);
+}
+static const char *AI_HELP = "Frag etwas: sprechen oder tippen.\n\nDie Uhr braucht dafür WLAN. Fragen und Aufnahmen gehen an Google.";
+static bool aiReady()
+{
+    if (wifiOff()) return false;
+    if (!aiHasKey()) {
+        uiAlert("Schlüssel fehlt", "1. Am Handy auf aistudio.google.com einen API-Schlüssel erstellen und kopieren\n"
+                                   "2. Uhr: Mehr, Dateien über WLAN oder Hotspot\n3. Adresse am Handy öffnen und den Schlüssel bei Gemini einfügen");
+        return false;
+    }
+    if (aiPhase() != AI_IDLE) { uiAlert("Bitte warten", "Die letzte Anfrage läuft noch."); return false; }
+    return true;
+}
+static void onRecDone(lv_event_t *) { aiFinish(); }
+static void openRecorder(AiKind kind)
+{
+    if (!aiReady()) return;
+    if (!aiStartVoice(kind)) { uiAlert("Fehler", "Aufnahme nicht möglich."); return; }
+    lv_obj_t *o = openOverlay(kind == AI_ASK ? "Frage sprechen" : "Antwort sprechen");
+    recOverlay = overlay;
+    recTime = wrapped(o, "Jetzt sprechen", &font_de_28, CYAN);
+    recBar = lv_bar_create(o);
+    lv_obj_set_size(recBar, 300, 24);
+    lv_bar_set_range(recBar, 0, 100);
+    lv_obj_set_style_bg_color(recBar, lv_color_hex(ACCENTS[settings.accent]), LV_PART_INDICATOR);
+    recButton = button(o, "Fertig", onRecDone, nullptr, 320, 0x1E7F3C);
+    lv_obj_set_height(recButton, 90);
+    button(o, "Abbrechen", onClose, nullptr, 320, 0x6B1F1F);
+}
+static void onSpeakReply(lv_event_t *) { openRecorder(AI_REPLY); }
+static void onSpeakAsk(lv_event_t *) { openRecorder(AI_ASK); }
+static void askTyped(const String &question)
+{
+    if (!question.length()) return;
+    if (aiStartText(question)) showAi(question.c_str(), "Gemini denkt nach...", 0x999999);
+    else uiAlert("Bitte warten", "Die letzte Anfrage läuft noch.");
+}
+static void onTypeAsk(lv_event_t *) { if (aiReady()) askText("Frage", askTyped); }
+static void onAiNew(lv_event_t *)
+{
+    if (aiPhase() != AI_IDLE) return;
+    aiForget();
+    showAi("", AI_HELP, 0x999999);
+}
+static void onSpokenSend(lv_event_t *) { sendReply(spoken); }
+static void onSpokenEdit(lv_event_t *) { askText("Antwort", sendReply, spoken.c_str()); }
+void uiAiDone(AiKind kind, bool ok, const String &question, const String &text)
+{
+    bool open = recOverlay && overlay == recOverlay;
+    recOverlay = nullptr;
+    if (!screenOn) vibrate(VIB_SHORT);
+    if (kind == AI_ASK) {
+        if (open) closeOverlay();
+        showAi(question.c_str(), text.c_str(), ok ? 0xFFFFFF : 0xFF9A3C);
+        return;
+    }
+    if (!open) return;
+    spoken = text;
+    lv_obj_t *o = openOverlay(ok ? "Text prüfen" : "Nicht geklappt");
+    wrapped(o, text.c_str());
+    if (ok) {
+        button(o, "Senden", onSpokenSend, nullptr, 320, 0x1E7F3C);
+        button(o, LV_SYMBOL_KEYBOARD " Ändern", onSpokenEdit, nullptr, 320, 0x1F5FAF);
+    }
+    button(o, "Nochmal sprechen", onSpeakReply, nullptr, 320);
+    button(o, "Abbrechen", onClose, nullptr, 320);
+}
+static void updateRecorder()                      // aus tick()
+{
+    if (aiPhase() != AI_IDLE && screenOn) uiWake();                   // nicht mitten im Auftrag ausgehen
+    if (!recOverlay) return;
+    if (overlay != recOverlay) { recOverlay = nullptr; aiCancel(); return; }   // geschlossen oder von einem Anruf verdrängt
+    if (aiPhase() == AI_RECORDING) {
+        if (aiSeconds()) setText(recTime, ("0:" + String(aiSeconds() < 10 ? "0" : "") + String(aiSeconds())).c_str());
+        lv_bar_set_value(recBar, min(100, aiLevel() / 120), LV_ANIM_OFF);
+    } else if (aiPhase() == AI_WAITING && !lv_obj_has_flag(recButton, LV_OBJ_FLAG_HIDDEN)) {
+        setText(recTime, "Wird verarbeitet...");
+        lv_obj_add_flag(recBar, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(recButton, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 // ---------- Update über Bluetooth ----------
@@ -770,11 +869,15 @@ static void buildSettings();
 static void sleepMode(bool sleep)
 {
     lv_indev_t *touch = lv_indev_get_next(nullptr);
-    if (touch) lv_timer_set_period(touch->driver->read_timer, sleep ? 150 : LV_INDEV_DEF_READ_PERIOD);
+    if (touch && sleep) lv_timer_pause(touch->driver->read_timer);    // Antippen weckt nicht, nur die BOOT-Taste
+    if (touch && !sleep) {
+        lv_indev_reset(touch, nullptr);
+        lv_indev_wait_release(touch);                                 // aufliegender Finger löst nichts aus
+        lv_timer_resume(touch->driver->read_timer);
+    }
     lv_timer_set_period(tickTimer, sleep ? 200 : 100);
     if (sleep) {
-        if (!filesActive()) netEnable(false);
-        setCpuFrequencyMhz(80);
+        setCpuFrequencyMhz(80);                                       // WLAN schaltet tick() aus
     } else {
         applyPower();
     }
@@ -801,6 +904,7 @@ static lv_obj_t *card(const char *title, int h)
 static void onSwitch(lv_event_t *e)
 {
     *(bool *)lv_event_get_user_data(e) = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    if (lv_event_get_user_data(e) == &settings.vibration) vibrate(VIB_MESSAGE);      // gleich spüren
     settingsChanged(false);
 }
 static void toggle(const char *title, bool *value)
@@ -853,6 +957,7 @@ static void buildSettings()
     toggle("Energiesparmodus", &settings.saver);
     toggle("WLAN", &settings.wifi);
     toggle("Nachrichten anzeigen", &settings.popup);
+    toggle("Vibration", &settings.vibration);
     lv_obj_t *c = card("Farbe", 112);
     for (int i = 0; i < ACCENT_COUNT; i++) {
         lv_obj_t *d = lv_btn_create(c);
@@ -873,13 +978,20 @@ static void buildSettings()
 }
 
 // ---------- Takt: Anzeige, Timer, Display aus ----------
-static void onBlocker(lv_event_t *) { lv_obj_del_async(blocker); blocker = nullptr; }
+static volatile bool bootPressed = false;
+static void pollBoot(void *)                      // alle 20 ms, unabhängig von LVGL: auch kurzes Drücken zählt
+{
+    static uint8_t history = 0xFF;                // 1 = losgelassen
+    history = history << 1 | digitalRead(0);
+    if ((history & 0x0F) == 0x0C) bootPressed = true;   // zweimal los, dann zweimal gedrückt
+}
+void uiBootButton() { bootPressed = true; }
 
 static void tick(lv_timer_t *)
 {
     static uint32_t lastSecond = 0;
-    if (digitalRead(0) == LOW) uiWake();          // BOOT-Taste weckt auch ohne Touch
     updateSpeed();
+    updateRecorder();
     lv_obj_t *act = lv_tileview_get_tile_act(tv);
     static lv_obj_t *lastAct = nullptr;
     if (act != lastAct) {                                   // Punkte unten
@@ -897,21 +1009,21 @@ static void tick(lv_timer_t *)
             if (otaPercent() >= 0) lv_label_set_text_fmt(otaLabel, "Empfange... %d %%", otaPercent());
         }
     }
-    bool off = lv_disp_get_inactive_time(nullptr) > (uint32_t)timeout * 1000;
-    if (off && screenOn) {
+    bool toggle = bootPressed;
+    bootPressed = false;
+    if (screenOn && (toggle || lv_disp_get_inactive_time(nullptr) > (uint32_t)timeout * 1000)) {
+        if (aiPhase() == AI_RECORDING) aiCancel();                    // nicht im Dunkeln weiter aufnehmen
         screenOn = false;
         setScreen(false);
         sleepMode(true);
-        blocker = blocker ? blocker : lv_obj_create(lv_layer_sys());   // erster Tipp weckt nur
-        lv_obj_set_size(blocker, 410, 502);
-        lv_obj_set_style_opa(blocker, LV_OPA_TRANSP, 0);
-        lv_obj_add_event_cb(blocker, onBlocker, LV_EVENT_CLICKED, nullptr);
-    } else if (!off && !screenOn) {
+    } else if (toggle && !screenOn) {
         screenOn = true;
+        uiWake();
         sleepMode(false);
         setScreen(true);
         lv_obj_invalidate(lv_scr_act());
     }
+    if (!screenOn && !filesActive() && aiPhase() == AI_IDLE) netEnable(false);   // laufende Anfrage noch beenden
     if (screenOn && time(nullptr) != lastSecond) {
         lastSecond = time(nullptr);
         updateClock();
@@ -926,7 +1038,7 @@ static void tick(lv_timer_t *)
     if (cdRunning) {
         int32_t rest = cdEnd - millis();
         left = rest > 0 ? (rest + 999) / 1000 : 0;
-        if (rest <= 0) { cdRunning = false; cdLeft = cdSeconds; uiAlert("Timer", "Die Zeit ist abgelaufen."); }
+        if (rest <= 0) { cdRunning = false; cdLeft = cdSeconds; uiAlert("Timer", "Die Zeit ist abgelaufen."); vibrate(VIB_ALARM); }
     }
     snprintf(buf, sizeof(buf), "%02u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
     setText(cdLabel, buf);
@@ -938,6 +1050,11 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     setBrightness = brightness;
     applyPower();
     pinMode(0, INPUT_PULLUP);
+    esp_timer_create_args_t boot = {};
+    boot.callback = pollBoot;
+    boot.name = "boot";
+    esp_timer_handle_t bootTimer;
+    if (esp_timer_create(&boot, &bootTimer) == ESP_OK) esp_timer_start_periodic(bootTimer, 20000);
     lv_obj_t *scr = lv_scr_act();
     lv_disp_set_theme(nullptr, lv_theme_default_init(nullptr, lv_palette_main(LV_PALETTE_BLUE),
                       lv_palette_main(LV_PALETTE_ORANGE), true, &font_de_20));
@@ -958,6 +1075,22 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_obj_set_size(msgList, 362, 306);
     lv_obj_set_flex_flow(msgList, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(msgList, 8, 0);
+
+    p = page(tiles[T_AI], "Gemini");
+    aiList = lv_obj_create(p);
+    lv_obj_remove_style_all(aiList);
+    lv_obj_set_size(aiList, 362, 296);
+    lv_obj_set_flex_flow(aiList, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(aiList, 10, 0);
+    lv_obj_set_scroll_dir(aiList, LV_DIR_VER);
+    aiQuestion = wrapped(aiList, "", &font_de_20, CYAN);
+    aiAnswer = wrapped(aiList, "");
+    for (lv_obj_t *l : { aiQuestion, aiAnswer }) lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+    showAi("", AI_HELP, 0x999999);
+    lv_obj_t *asks = row(p);
+    button(asks, "Sprechen", onSpeakAsk, nullptr, 150, 0x1F5FAF);
+    button(asks, "Tippen", onTypeAsk, nullptr, 110);
+    button(asks, "Neu", onAiNew, nullptr, 80);
 
     p = tiles[T_NAV];                                       // feste Positionen wegen des Pfeils
     lv_obj_clear_flag(p, LV_OBJ_FLAG_SCROLLABLE);

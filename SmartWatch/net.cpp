@@ -108,6 +108,9 @@ static void handleList()
                   "<style>body{font:18px sans-serif;margin:16px}li{margin:10px 0}</style><h2>SD-Karte " + escapeHtml(dir) + "</h2>"
                   "<form method=post action='/up?d=" + encodeUrl(dir) + "' enctype=multipart/form-data>"
                   "<input type=file name=f><button>Zur Uhr senden</button></form><ul>";
+    if (dir == "/") html += "</ul><h2>Gemini</h2><p>Schlüssel: " + String(aiHasKey() ? "gespeichert" : "fehlt") +
+                    "</p><form method=post action='/gemini'><input name=k type=password autocomplete=off placeholder='API-Schlüssel'> "
+                    "<input name=m placeholder='Modell (leer = Standard)'> <button>Speichern</button></form><h2>Dateien</h2><ul>";
     if (dir != "/") html += "<li><a href='/?d=/'>Zurück zum Anfang</a>";
     File root = SD_MMC.open(dir);
     for (File f = root.openNextFile(); f; f = root.openNextFile()) {
@@ -151,6 +154,14 @@ static void handleUploadDone()
                 String("<meta charset=utf-8>") + (uploadOk ? "Gespeichert." : "Fehler beim Speichern.") + " <a href='/'>Zurück</a>");
 }
 
+static void handleGemini()
+{
+    if (!authorized()) return;
+    bool ok = aiSetKey(server.arg("k"), server.arg("m"));
+    server.send(ok ? 200 : 400, "text/html; charset=utf-8",
+                String("<meta charset=utf-8>") + (ok ? "Gespeichert." : "Ungültiger Schlüssel oder ungültiges Modell.") + " <a href='/'>Zurück</a>");
+}
+
 String filesStart(bool useHotspot)
 {
     filesStop();
@@ -170,6 +181,7 @@ String filesStart(bool useHotspot)
     if (!routes) {
         server.on("/", HTTP_GET, handleList);
         server.on("/get", HTTP_GET, handleGet);
+        server.on("/gemini", HTTP_POST, handleGemini);
         server.on("/up", HTTP_POST, handleUploadDone, handleUploadData);
         routes = true;
     }

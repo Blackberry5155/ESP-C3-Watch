@@ -39,7 +39,7 @@ extern State state;
 
 // Einstellungen (settings.cpp)
 static const int ACCENT_COUNT = 4;
-struct Settings { int brightness = 80, timeout = 30, accent = 0; bool seconds = true, digital = true, hour24 = true, mph = false, saver = false, wifi = true, popup = true; };
+struct Settings { int brightness = 80, timeout = 30, accent = 0; bool seconds = true, digital = true, hour24 = true, mph = false, saver = false, wifi = true, popup = true, vibration = true; };
 extern Settings settings;
 bool sdMount();
 void settingsLoad();
@@ -86,6 +86,36 @@ void stepsPoll();
 void stepsDiag();
 void uiGoalReached();
 
+// Stromregler AXP2101 (SmartWatch.ino): Ausgang ALDO1 bis ALDO4 einschalten, falls er aus ist
+void pmuRailOn(int aldo);
+
+// Vibration (vibrate.cpp)
+enum Vibration { VIB_STOP, VIB_SHORT, VIB_MESSAGE, VIB_ALARM, VIB_CALL };
+void vibrateBegin();
+void vibrate(Vibration v);                    // kehrt sofort zurück
+
+// Mikrofon (audio.cpp)
+static const int MIC_RATE = 16000;
+bool micStart();
+int  micRead(int16_t *mono, int samples);
+void micStop();
+
+// Gemini (ai.cpp). Aufrufe nur unter lvgl_port_lock()
+enum AiKind { AI_ASK, AI_REPLY };             // Frage beantworten / gesprochene Nachricht aufschreiben
+enum AiPhase { AI_IDLE, AI_RECORDING, AI_WAITING };
+bool aiHasKey();
+bool aiSetKey(String key, String model);
+bool aiStartVoice(AiKind kind);               // false = letzter Auftrag läuft noch
+bool aiStartText(const String &question);
+void aiFinish();                              // Aufnahme beenden und absenden
+void aiCancel();
+void aiForget();                              // neues Gespräch
+AiPhase aiPhase();
+AiKind aiKind();
+int  aiLevel();                               // Lautstärke 0..32767
+int  aiSeconds();
+void uiAiDone(AiKind kind, bool ok, const String &question, const String &text);
+
 // Karte (map.cpp)
 static const int MAP_W = 410, MAP_H = 360, MAP_Y = 142;
 void mapBegin(lv_obj_t *image);
@@ -97,7 +127,8 @@ unsigned mapStackFree();
 bool uiMapVisible();
 void uiMapChanged();
 void uiBegin(void (*screenPower)(bool on), void (*brightness)(int percent));
-void uiWake();
+void uiWake();                                // hält das eingeschaltete Display an; schaltet es nicht ein
+void uiBootButton();                          // Display ein/aus
 void uiMessagesChanged();
 void uiNewMessage();
 void uiShowMessages();
