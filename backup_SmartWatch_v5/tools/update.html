@@ -1,0 +1,53 @@
+<!doctype html><meta charset="utf-8"><title>SmartWatch Update</title>
+<style>body{font:18px sans-serif;max-width:32em;margin:2em auto;padding:0 1em}button,input{font:inherit;margin:.5em 0}progress{width:100%}</style>
+<h2>SmartWatch-Update über Bluetooth</h2>
+<p>An der Uhr <b>Mehr → Update über Bluetooth</b> öffnen und Gadgetbridge trennen.</p>
+<input type="file" id="file" accept=".bin"><br><button id="go">Verbinden und senden</button>
+<progress id="bar" value="0" max="1"></progress><p id="log"></p>
+<script>
+const ID = n => `7a1e000${n}-5b0e-4c2a-9c3f-2f6b1d9e4a10`;
+const $ = id => document.getElementById(id);
+$('go').onclick = async () => {
+  let device;
+  try {
+    const file = $('file').files[0];
+    if (!file) throw new Error('Zuerst die .bin-Datei wählen.');
+    const image = new Uint8Array(await file.arrayBuffer());
+    if (image[0] !== 0xE9) throw new Error('Das ist keine ESP32-Firmware.');
+    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Bangle.js' }], optionalServices: [ID(1)] });
+    const service = await (await device.gatt.connect()).getPrimaryService(ID(1));
+    const ctrl = await service.getCharacteristic(ID(2)), data = await service.getCharacteristic(ID(3));
+    let last = '', wake = null;
+    await ctrl.startNotifications();
+    ctrl.addEventListener('characteristicvaluechanged', e => { last = new TextDecoder().decode(e.target.value); wake && wake(); });
+    const expect = async (test) => {
+      const end = Date.now() + 20000;
+      while (!test(last)) {
+        if (last.startsWith('ERR')) throw new Error(last);
+        if (Date.now() > end) throw new Error('Keine Antwort von der Uhr.');
+        await new Promise(r => { wake = r; setTimeout(r, 500); });
+      }
+    };
+    const send = text => ctrl.writeValueWithResponse(new TextEncoder().encode(text));
+    await send('BEGIN ' + image.length);
+    await expect(s => s === 'OK 0');
+    const CHUNK = 180;
+    let sent = 0;
+    while (sent < image.length) {
+      // Die Uhr bestätigt jeweils nach mindestens 4096 Bytes
+      const stop = Math.min(sent + Math.ceil(4096 / CHUNK) * CHUNK, image.length);
+      for (; sent < stop; sent += CHUNK) await data.writeValueWithoutResponse(image.slice(sent, Math.min(sent + CHUNK, stop)));
+      sent = stop;
+      await expect(s => s === 'OK ' + sent);
+      $('bar').value = sent / image.length;
+      $('log').textContent = Math.round(100 * sent / image.length) + ' %';
+    }
+    await send('END');
+    await expect(s => s === 'DONE');
+    $('log').textContent = 'Fertig. Die Uhr startet neu.';
+  } catch (e) {
+    $('log').textContent = 'Fehler: ' + e.message;
+    device?.gatt.disconnect();
+  }
+};
+</script>

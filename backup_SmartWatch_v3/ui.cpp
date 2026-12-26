@@ -1,0 +1,872 @@
+// Oberfläche. 410 x 502, abgerundete Ecken: Ränder freihalten.
+#include <time.h>
+#include <math.h>
+#include "app.h"
+
+enum Tile { T_CLOCK, T_MESSAGES, T_NAV, T_SPEED, T_MUSIC, T_TIMER, T_MORE, T_SETTINGS, T_COUNT };
+static const int CX = 205, CY = 251;
+
+static lv_obj_t *tv, *tiles[T_COUNT];
+static lv_obj_t *lblStatus, *lblTime, *lblSec, *lblDate, *lblWeather, *batteryArc, *lblBattery, *lblCount, *hands[5];
+static lv_point_t handPts[5][2];
+static lv_obj_t *speedValue, *speedUnit, *speedInfo, *settingsList;
+static float speedMax = 0;
+static void (*setBrightness)(int);
+static const uint32_t ACCENTS[ACCENT_COUNT] = { 0x3BD12F, 0xFF7A00, 0x2F9BFF, 0xFF3040 };
+static const char *ACCENT_NAMES[ACCENT_COUNT] = { "Grün", "Orange", "Blau", "Rot" };
+static const uint32_t CYAN = 0x22E6E0;
+static lv_obj_t *titles[T_COUNT], *dots[T_COUNT], *navArrow, *navHead, *navInfo;
+static lv_point_t arrowPts[8], headPts[3];
+static lv_obj_t *msgList, *navDist, *navText, *navEta, *musicTrack, *musicArtist;
+static lv_obj_t *swLabel, *cdLabel, *wifiLabel;
+static lv_obj_t *overlay = nullptr, *blocker = nullptr;
+static void (*setScreen)(bool);
+static bool screenOn = true, swRunning = false, cdRunning = false;
+static lv_timer_t *tickTimer;
+static lv_obj_t *otaLabel = nullptr, *otaOverlay = nullptr;
+static uint32_t swStart, swSum = 0, cdEnd, cdSeconds = 300, cdLeft = 300;
+
+static const char *REPLIES[] = { "Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später" };
+
+static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t bg, uint32_t border, int borderWidth);
+static lv_obj_t *line(lv_obj_t *parent, lv_point_t *pts, int width, uint32_t color);
+
+// ---------- Bausteine ----------
+static void setText(lv_obj_t *l, const char *text)     // nur bei Änderung neu zeichnen
+{
+    if (strcmp(lv_label_get_text(l), text)) lv_label_set_text(l, text);
+}
+// Linie nur so gross wie nötig anlegen, sonst zeichnet LVGL fast den ganzen Bildschirm neu
+static void setLine(lv_obj_t *l, lv_point_t *store, const lv_point_t *abs, int n)
+{
+    lv_coord_t x = abs[0].x, y = abs[0].y;
+    for (int i = 1; i < n; i++) { x = LV_MIN(x, abs[i].x); y = LV_MIN(y, abs[i].y); }
+    int pad = lv_obj_get_style_line_width(l, 0) / 2 + 1;
+    x -= pad; y -= pad;
+    for (int i = 0; i < n; i++) store[i] = { (lv_coord_t)(abs[i].x - x), (lv_coord_t)(abs[i].y - y) };
+    lv_obj_set_pos(l, x, y);
+    lv_line_set_points(l, store, n);
+}
+static lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font = &font_de_20, uint32_t color = 0xFFFFFF)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    return l;
+}
+static lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user = nullptr, int w = 170, uint32_t color = 0x2A2A2E)
+{
+    lv_obj_t *b = lv_btn_create(parent);
+    lv_obj_set_size(b, w, 60);
+    lv_obj_set_style_bg_color(b, lv_color_hex(color), 0);
+    lv_obj_set_style_radius(b, 30, 0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
+    lv_obj_center(label(b, text));
+    return b;
+}
+static lv_obj_t *page(lv_obj_t *parent, const char *title)     // senkrecht angeordnete Seite
+{
+    lv_obj_set_style_pad_hor(parent, 24, 0);
+    lv_obj_set_style_pad_ver(parent, 36, 0);
+    lv_obj_set_style_pad_row(parent, 14, 0);
+    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    label(parent, title, &font_de_28, ACCENTS[settings.accent]);
+    return parent;
+}
+static lv_obj_t *row(lv_obj_t *parent)
+{
+    lv_obj_t *r = lv_obj_create(parent);
+    lv_obj_remove_style_all(r);
+    lv_obj_set_size(r, 362, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    return r;
+}
+static lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font = &font_de_20, uint32_t color = 0xFFFFFF)
+{
+    lv_obj_t *l = label(parent, text, font, color);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, 350);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    return l;
+}
+
+// ---------- Überlagerungen (Nachricht, Antworten, Anruf, WLAN ...) ----------
+static void closeOverlay()
+{
+    if (overlay) { lv_obj_del_async(overlay); overlay = nullptr; }
+}
+static lv_obj_t *openOverlay(const char *title)
+{
+    closeOverlay();
+    overlay = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(overlay, 410, 502);
+    lv_obj_set_style_bg_color(overlay, lv_color_black(), 0);
+    lv_obj_set_style_border_width(overlay, 0, 0);
+    lv_obj_set_style_radius(overlay, 96, 0);
+    return page(overlay, title);
+}
+static void onClose(lv_event_t *) { closeOverlay(); }
+
+void uiWake() { lv_disp_trig_activity(nullptr); }
+
+void uiAlert(const String &title, const String &text)
+{
+    lv_obj_t *o = openOverlay(title.c_str());
+    wrapped(o, text.c_str());
+    button(o, "OK", onClose);
+    uiWake();
+}
+
+// ---------- Tastatur ----------
+typedef void (*TextDone)(const String &);
+static TextDone textDone;
+static const char *KB_LOWER[] = { "q","w","e","r","t","z","u","i","o","p","ü","\n", "a","s","d","f","g","h","j","k","l","ö","ä","\n",
+    "ABC","y","x","c","v","b","n","m",LV_SYMBOL_BACKSPACE,"\n", "1#",LV_SYMBOL_CLOSE," ",".",LV_SYMBOL_OK,"" };
+static const char *KB_UPPER[] = { "Q","W","E","R","T","Z","U","I","O","P","Ü","\n", "A","S","D","F","G","H","J","K","L","Ö","Ä","\n",
+    "abc","Y","X","C","V","B","N","M",LV_SYMBOL_BACKSPACE,"\n", "1#",LV_SYMBOL_CLOSE," ",".",LV_SYMBOL_OK,"" };
+static const char *KB_SIGNS[] = { "1","2","3","4","5","6","7","8","9","0","\n", "+","-","*","/","=","_","#","@","&","%","\n",
+    "!","?",",",";",":","(",")","\"","'",LV_SYMBOL_BACKSPACE,"\n", "abc",LV_SYMBOL_CLOSE," ","$",LV_SYMBOL_OK,"" };
+
+static void onKey(lv_event_t *e)
+{
+    lv_obj_t *kb = lv_event_get_target(e);
+    lv_obj_t *ta = (lv_obj_t *)lv_event_get_user_data(e);
+    const char *key = lv_btnmatrix_get_btn_text(kb, lv_btnmatrix_get_selected_btn(kb));
+    if (!key) return;
+    if (!strcmp(key, "ABC")) lv_btnmatrix_set_map(kb, KB_UPPER);
+    else if (!strcmp(key, "abc")) lv_btnmatrix_set_map(kb, KB_LOWER);
+    else if (!strcmp(key, "1#")) lv_btnmatrix_set_map(kb, KB_SIGNS);
+    else if (!strcmp(key, LV_SYMBOL_BACKSPACE)) lv_textarea_del_char(ta);
+    else if (!strcmp(key, LV_SYMBOL_CLOSE)) closeOverlay();
+    else if (!strcmp(key, LV_SYMBOL_OK)) { String t = lv_textarea_get_text(ta); closeOverlay(); textDone(t); }
+    else lv_textarea_add_text(ta, key);
+}
+static void askText(const char *title, TextDone done)
+{
+    textDone = done;
+    lv_obj_t *o = openOverlay(title);
+    lv_obj_set_style_pad_hor(o, 4, 0);
+    lv_obj_t *ta = lv_textarea_create(o);
+    lv_obj_set_size(ta, 360, 120);
+    lv_obj_set_style_text_font(ta, &font_de_20, 0);
+    lv_obj_t *kb = lv_btnmatrix_create(o);
+    lv_btnmatrix_set_map(kb, KB_LOWER);
+    lv_obj_set_size(kb, 400, 250);
+    lv_obj_set_style_text_font(kb, &font_de_20, 0);
+    lv_obj_set_style_pad_all(kb, 2, 0);
+    lv_obj_set_style_pad_gap(kb, 3, 0);
+    lv_obj_add_event_cb(kb, onKey, LV_EVENT_VALUE_CHANGED, ta);
+}
+
+// ---------- Nachrichten ----------
+static uint32_t openId;
+static void sendReply(const String &text)
+{
+    if (!text.length()) return;
+    if (!bleConnected()) { uiAlert("Nicht gesendet", "Kein Handy verbunden."); return; }
+    bleSend("{\"t\":\"notify\",\"n\":\"REPLY\",\"id\":" + String(openId) + ",\"msg\":" + jsonQuote(text) + "}");
+    uiAlert("An Handy übergeben", text);
+}
+static void onQuickReply(lv_event_t *e) { sendReply((const char *)lv_event_get_user_data(e)); }
+static void onTypeReply(lv_event_t *) { askText("Antwort", sendReply); }
+static void onReplyMenu(lv_event_t *)
+{
+    lv_obj_t *o = openOverlay("Antworten");
+    for (const char *r : REPLIES) button(o, r, onQuickReply, (void *)r, 320);
+    button(o, LV_SYMBOL_KEYBOARD " Eigener Text", onTypeReply, nullptr, 320, 0x1F5FAF);
+    button(o, "Abbrechen", onClose, nullptr, 320);
+}
+static void onDismiss(lv_event_t *)
+{
+    bleSend("{\"t\":\"notify\",\"n\":\"DISMISS\",\"id\":" + String(openId) + "}");
+    for (size_t i = 0; i < state.messages.size(); i++)
+        if (state.messages[i].id == openId) { state.messages.erase(state.messages.begin() + i); break; }
+    closeOverlay();
+    uiMessagesChanged();
+}
+static void showMessage(const Message &m)
+{
+    openId = m.id;
+    lv_obj_t *o = openOverlay(m.src.length() ? m.src.c_str() : "Nachricht");
+    wrapped(o, m.title.c_str(), &font_de_28);
+    wrapped(o, m.body.c_str());
+    button(o, "Antworten", onReplyMenu, nullptr, 320, 0x1F5FAF);
+    button(o, "Auf Handy löschen", onDismiss, nullptr, 320, 0x6B1F1F);
+    button(o, "Schliessen", onClose, nullptr, 320);
+}
+static void onOpenMessage(lv_event_t *e)
+{
+    size_t i = (size_t)lv_event_get_user_data(e);
+    if (i < state.messages.size()) showMessage(state.messages[i]);
+}
+void uiMessagesChanged()
+{
+    lv_obj_clean(msgList);
+    if (state.messages.empty()) { label(msgList, "Keine Nachrichten", &font_de_20, 0x888888); return; }
+    for (size_t i = 0; i < state.messages.size(); i++) {
+        const Message &m = state.messages[i];
+        lv_obj_t *b = lv_btn_create(msgList);
+        lv_obj_set_size(b, 350, 84);
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x1C1C1F), 0);
+        lv_obj_set_style_radius(b, 22, 0);
+        lv_obj_set_style_border_side(b, LV_BORDER_SIDE_LEFT, 0);
+        lv_obj_set_style_border_width(b, 5, 0);
+        lv_obj_set_style_border_color(b, lv_color_hex(ACCENTS[settings.accent]), 0);
+        lv_obj_add_event_cb(b, onOpenMessage, LV_EVENT_CLICKED, (void *)i);
+        lv_obj_t *t = label(b, (m.src + ": " + m.title).c_str());
+        lv_obj_t *s = label(b, m.body.c_str(), &font_de_20, 0x999999);
+        for (lv_obj_t *l : { t, s }) { lv_label_set_long_mode(l, LV_LABEL_LONG_DOT); lv_obj_set_size(l, 320, 24); }
+        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
+        lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    }
+}
+void uiNewMessage()
+{
+    if (!settings.popup) return;
+    uiWake();
+    // Eine geöffnete Tastatur oder ein Anruf wird nicht überschrieben
+    if (!overlay && !state.messages.empty()) showMessage(state.messages.front());
+}
+
+// ---------- Anrufe ----------
+static lv_obj_t *callOverlay = nullptr;
+static void onCall(lv_event_t *e)
+{
+    const char *action = (const char *)lv_event_get_user_data(e);
+    bleSend(String("{\"t\":\"call\",\"n\":\"") + action + "\"}");
+    closeOverlay();
+}
+void uiCall(const String &cmd, const String &who)
+{
+    if (cmd == "incoming" || cmd == "outgoing") {
+        lv_obj_t *o = openOverlay(cmd == "incoming" ? "Anruf" : "Ruft an...");
+        callOverlay = overlay;
+        wrapped(o, who.c_str(), &font_de_28);
+        if (cmd == "incoming") button(o, "Annehmen", onCall, (void *)"ACCEPT", 320, 0x1E7F3C);
+        button(o, cmd == "incoming" ? "Ablehnen" : "Auflegen", onCall,
+               (void *)(cmd == "incoming" ? "REJECT" : "END"), 320, 0xA32626);
+        uiWake();
+    } else if (overlay && overlay == callOverlay) {
+        closeOverlay();
+    }
+}
+
+// ---------- Navigation, Musik, Wetter ----------
+static void drawArrow(const String &action)
+{
+    // Linienzug im Feld 140 x 130, letzter Punkt ist die Pfeilspitze
+    struct Shape { const char *name; int n; lv_point_t p[5]; };
+    static const Shape SHAPES[] = {
+        { "continue",     2, {{70,125},{70,10}} },
+        { "left",         3, {{100,125},{100,45},{15,45}} },
+        { "right",        3, {{40,125},{40,45},{125,45}} },
+        { "left_slight",  3, {{90,125},{90,75},{35,20}} },
+        { "right_slight", 3, {{50,125},{50,75},{105,20}} },
+        { "keep_left",    3, {{90,125},{90,75},{35,20}} },
+        { "keep_right",   3, {{50,125},{50,75},{105,20}} },
+        { "left_sharp",   3, {{95,125},{95,30},{30,95}} },
+        { "right_sharp",  3, {{45,125},{45,30},{110,95}} },
+        { "uturn_left",   4, {{105,125},{105,25},{35,25},{35,105}} },
+        { "uturn_right",  4, {{35,125},{35,25},{105,25},{105,105}} },
+    };
+    const Shape *s = &SHAPES[0];
+    for (const Shape &x : SHAPES) if (action == x.name) s = &x;
+    lv_point_t abs[5];
+    for (int i = 0; i < s->n; i++) abs[i] = { (lv_coord_t)(135 + s->p[i].x), (lv_coord_t)(85 + s->p[i].y) };
+    setLine(navArrow, arrowPts, abs, s->n);
+    lv_point_t tip = abs[s->n - 1], from = abs[s->n - 2];
+    float a = atan2f(tip.y - from.y, tip.x - from.x);
+    lv_point_t head[3] = {
+        { (lv_coord_t)(tip.x - 34 * cosf(a - 0.75f)), (lv_coord_t)(tip.y - 34 * sinf(a - 0.75f)) }, tip,
+        { (lv_coord_t)(tip.x - 34 * cosf(a + 0.75f)), (lv_coord_t)(tip.y - 34 * sinf(a + 0.75f)) } };
+    setLine(navHead, headPts, head, 3);
+}
+void uiNavChanged()
+{
+    bool active = state.navText.length() || state.navDistance.length() || state.navAction.length();
+    for (lv_obj_t *o : { navArrow, navHead }) {
+        if (active) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (active) drawArrow(state.navAction);
+    lv_label_set_text(navDist, state.navDistance.c_str());
+    lv_label_set_text(navText, active ? state.navText.c_str() : "Starte in Google Maps eine Route und tippe auf \"Starten\".");
+    lv_label_set_text(navEta, state.navEta.length() ? ("Ankunft " + state.navEta).c_str() : "");
+    static bool wasActive = false;
+    static String lastText;
+    if (active && !wasActive) lv_obj_set_tile_id(tv, T_NAV, 0, LV_ANIM_OFF);
+    if (active && (!wasActive || state.navText != lastText)) uiWake();     // neue Anweisung weckt
+    lastText = state.navText;
+    wasActive = active;
+}
+void uiMusicChanged()
+{
+    lv_label_set_text(musicTrack, state.track.length() ? state.track.c_str() : "Titel erscheint beim nächsten Titelwechsel");
+    lv_label_set_text(musicArtist, state.artist.c_str());
+}
+void uiWeatherChanged() { lv_label_set_text(lblWeather, state.weather.c_str()); }
+static void onMusic(lv_event_t *e)
+{
+    const char *n = (const char *)lv_event_get_user_data(e);
+    bleSend(String("{\"t\":\"music\",\"n\":\"") + n + "\"}");
+}
+
+// ---------- Stoppuhr und Timer ----------
+static void onStopwatch(lv_event_t *)
+{
+    if (swRunning) swSum += millis() - swStart; else swStart = millis();
+    swRunning = !swRunning;
+}
+static void onStopwatchReset(lv_event_t *) { swRunning = false; swSum = 0; }
+static void onTimerChange(lv_event_t *e)
+{
+    if (cdRunning) return;
+    int v = (int)cdSeconds + (int)(intptr_t)lv_event_get_user_data(e);
+    cdSeconds = cdLeft = constrain(v, 60, 99 * 60);
+}
+static void onTimerStart(lv_event_t *)
+{
+    if (cdRunning) cdLeft = (int32_t)(cdEnd - millis()) > 0 ? (cdEnd - millis()) / 1000 : 0;
+    else cdEnd = millis() + cdLeft * 1000;
+    cdRunning = !cdRunning;
+}
+static void onTimerReset(lv_event_t *) { cdRunning = false; cdLeft = cdSeconds; }
+
+// ---------- WLAN, Dateien, Handy suchen ----------
+static String chosenSsid;
+static std::vector<String> networks;
+static lv_timer_t *scanTimer = nullptr;
+static lv_timer_t *connectTimer = nullptr;
+static int connectTicks;
+static void onConnectPoll(lv_timer_t *t)
+{
+    connectTicks++;
+    bool ok = connectTicks > 3 && netConnected();
+    if (!ok && connectTicks < 40) return;                   // höchstens 20 s warten
+    lv_timer_del(t);
+    connectTimer = nullptr;
+    if (ok) uiAlert("WLAN verbunden", netStatus());
+    else uiAlert("WLAN nicht verbunden", "Passwort prüfen. Die Uhr kann nur 2,4-GHz-Netze.");
+}
+static void connectWith(const String &pass)
+{
+    netConnect(chosenSsid, pass);
+    uiAlert("WLAN", "Verbinde mit " + chosenSsid);
+    connectTicks = 0;
+    if (!connectTimer) connectTimer = lv_timer_create(onConnectPoll, 500, nullptr);
+}
+static void onNetwork(lv_event_t *e)
+{
+    size_t i = (size_t)lv_event_get_user_data(e);
+    if (i >= networks.size()) return;
+    chosenSsid = networks[i];
+    askText("WLAN-Passwort", connectWith);
+}
+static lv_obj_t *scanOverlay;
+static void onScanPoll(lv_timer_t *t)
+{
+    int n = overlay == scanOverlay ? netScanResult(networks) : 0;
+    if (n < 0) return;
+    if (overlay == scanOverlay) {
+        if (n == 0) wrapped(overlay, "Keine Netzwerke gefunden.");
+        for (size_t i = 0; i < networks.size(); i++) button(overlay, networks[i].c_str(), onNetwork, (void *)i, 340);
+    }
+    lv_timer_del(t);
+    scanTimer = nullptr;
+}
+static void settingsChanged(bool rebuild);
+static bool wifiOff()
+{
+    if (settings.saver) {
+        uiAlert("WLAN ist aus", "Zuerst in den Einstellungen den Energiesparmodus ausschalten.");
+        return true;
+    }
+    if (!settings.wifi) { settings.wifi = true; settingsChanged(true); }   // wer WLAN öffnet, will es auch an haben
+    return false;
+}
+static void onWifi(lv_event_t *)
+{
+    if (wifiOff()) return;
+    lv_obj_t *o = openOverlay("WLAN wählen");
+    scanOverlay = overlay;
+    button(o, "Zurück", onClose, nullptr, 340);
+    netScan();
+    if (!scanTimer) scanTimer = lv_timer_create(onScanPoll, 500, nullptr);
+}
+static void onFilesStop(lv_event_t *) { filesStop(); closeOverlay(); }
+static void onFiles(lv_event_t *e)
+{
+    if (wifiOff()) return;
+    String info = filesStart(lv_event_get_user_data(e) != nullptr);
+    lv_obj_t *o = openOverlay("Dateien");
+    wrapped(o, info.c_str());
+    button(o, "Beenden", onFilesStop, nullptr, 320, 0x6B1F1F);
+}
+static void onFindPhone(lv_event_t *e)
+{
+    bool on = lv_event_get_user_data(e) != nullptr;
+    bleSend(String("{\"t\":\"findPhone\",\"n\":") + (on ? "true" : "false") + "}");
+}
+
+// ---------- Update über Bluetooth ----------
+static void onUpdateMode(lv_event_t *)
+{
+    lv_obj_t *o = openOverlay("Update-Modus");
+    wrapped(o, "1. In Gadgetbridge die Uhr trennen\n2. Am PC tools/update.html in Chrome öffnen\n3. Firmware-Datei wählen und senden");
+    otaLabel = wrapped(o, "Bereit", &font_de_28, CYAN);
+    button(o, "Beenden", onClose, nullptr, 320, 0x6B1F1F);
+    otaOverlay = overlay;
+    otaEnable(true);
+}
+
+// ---------- Zifferblatt: Sportuhr mit Digitalfenstern, Zeiger darüber ----------
+static lv_obj_t *line(lv_obj_t *parent, lv_point_t *pts, int width, uint32_t color)
+{
+    lv_obj_t *l = lv_line_create(parent);
+    lv_obj_set_style_line_width(l, width, 0);
+    lv_obj_set_style_line_color(l, lv_color_hex(color), 0);
+    lv_obj_set_style_line_rounded(l, true, 0);
+    if (pts) { lv_point_t a[2] = { pts[0], pts[1] }; setLine(l, pts, a, 2); }
+    return l;
+}
+static lv_point_t polar(float turn, int radius)
+{
+    float a = turn * 2 * PI;
+    return { (lv_coord_t)(CX + radius * sinf(a)), (lv_coord_t)(CY - radius * cosf(a)) };
+}
+static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t bg, uint32_t border, int borderWidth)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, radius, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(o, lv_color_hex(border), 0);
+    lv_obj_set_style_border_width(o, borderWidth, 0);
+    lv_obj_clear_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
+    return o;
+}
+static void place(lv_obj_t *o, int dx, int dy) { lv_obj_align(o, LV_ALIGN_CENTER, dx, dy); }
+
+static void buildClock(lv_obj_t *t)
+{
+    const uint32_t accent = ACCENTS[settings.accent];
+    lv_obj_clean(t);
+    lv_obj_clear_flag(t, LV_OBJ_FLAG_SCROLLABLE);
+
+    // Gehäuse mit runden Ecken wie das Display, Akzent-Schilder oben und unten
+    place(box(t, 402, 494, 96, 0x000000, 0x2A2A2E, 6), 0, 0);
+    lv_obj_t *plate = box(t, 220, 36, 18, 0x141416, accent, 2);
+    place(plate, 0, -222);
+    lv_obj_center(label(plate, "SMARTWATCH", &font_de_20, accent));
+    plate = box(t, 260, 34, 17, 0x141416, accent, 2);
+    place(plate, 0, 222);
+    lblWeather = label(plate, state.weather.c_str(), &font_de_20, accent);
+    lv_label_set_long_mode(lblWeather, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(lblWeather, 236, 24);
+    lv_obj_set_style_text_align(lblWeather, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(lblWeather);
+
+    place(box(t, 372, 372, LV_RADIUS_CIRCLE, 0x0C0C0E, 0x3A3A40, 4), 0, 0);
+    static lv_point_t ticks[60][2];
+    for (int i = 0; i < 60; i++) {
+        bool hour = i % 5 == 0;
+        if (i == 0 || i == 30) continue;           // dort stehen 12 und 6
+        ticks[i][0] = polar(i / 60.0f, hour ? 160 : 172);
+        ticks[i][1] = polar(i / 60.0f, 178);
+        line(t, ticks[i], hour ? 7 : 2, hour ? 0xF0F0F0 : 0x66666C);
+    }
+    place(label(t, "12", &font_de_28), 0, -158);
+    place(label(t, "6", &font_de_28), 0, 158);
+
+    lv_obj_t *win = box(t, 170, 46, 12, 0x04282A, 0x3A3A40, 2);      // Datum
+    place(win, 0, -98);
+    lblDate = label(win, "", &font_de_28, CYAN);
+    lv_obj_center(lblDate);
+    lblStatus = label(t, "", &font_de_20, 0xE0E0E0);
+    place(lblStatus, 0, -50);
+
+    batteryArc = lv_arc_create(t);                                     // links: Akku
+    lv_obj_set_size(batteryArc, 88, 88);
+    lv_arc_set_rotation(batteryArc, 270);
+    lv_arc_set_bg_angles(batteryArc, 0, 360);
+    lv_obj_remove_style(batteryArc, nullptr, LV_PART_KNOB);
+    lv_obj_clear_flag(batteryArc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(batteryArc, 8, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(batteryArc, 8, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(batteryArc, lv_color_hex(0x26262A), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(batteryArc, lv_color_hex(accent), LV_PART_INDICATOR);
+    place(batteryArc, -104, 0);
+    lblBattery = label(t, "", &font_de_20, CYAN);
+    place(lblBattery, -104, 0);
+
+    lv_obj_t *gauge = box(t, 88, 88, LV_RADIUS_CIRCLE, 0x04282A, accent, 4);   // rechts: Nachrichten
+    place(gauge, 104, 0);
+    lblCount = label(gauge, "", &font_de_28, CYAN);
+    place(lblCount, 0, -8);
+    place(label(gauge, LV_SYMBOL_ENVELOPE, &font_de_20, 0xAAAAAA), 0, 22);
+
+    win = box(t, 250, 70, 14, 0x04282A, 0x3A3A40, 2);                  // Digitalzeit
+    place(win, 0, 90);
+    lblTime = label(win, "--:--", &font_digits_56, CYAN);
+    place(lblTime, -22, 0);
+    lblSec = label(win, "", &font_de_28, CYAN);
+    place(lblSec, 96, 8);
+    if (!settings.digital) lv_obj_add_flag(win, LV_OBJ_FLAG_HIDDEN);
+
+    // Zeiger: Akzentfarbe mit weissem Kern
+    static const int WIDTHS[5] = { 14, 11, 4, 3, 3 };
+    for (int i = 0; i < 5; i++) hands[i] = line(t, nullptr, WIDTHS[i], (i == 2 || i == 3) ? 0xFFFFFF : accent);
+    if (!settings.seconds || settings.saver) lv_obj_add_flag(hands[4], LV_OBJ_FLAG_HIDDEN);
+    place(box(t, 22, 22, LV_RADIUS_CIRCLE, 0x000000, accent, 6), 0, 0);
+}
+static void updateClock()
+{
+    static const char *DAYS[] = { "So", "Mo", "Di", "Mi", "Do", "Fr", "Sa" };
+    time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    String status;
+    if (bleConnected()) status += LV_SYMBOL_BLUETOOTH "  ";
+    if (netStatus() != "nicht verbunden") status += LV_SYMBOL_WIFI "  ";
+    if (state.charging) status += LV_SYMBOL_CHARGE;
+    if (settings.saver) status += "ECO";
+    setText(lblStatus, status.c_str());
+    lv_arc_set_value(batteryArc, state.battery < 0 ? 0 : state.battery);
+    if (state.battery >= 0) lv_label_set_text_fmt(lblBattery, "%d%%", state.battery);
+    lv_label_set_text_fmt(lblCount, "%d", (int)state.messages.size());
+    if (now < 1700000000) { lv_label_set_text(lblDate, "--"); return; }
+    int hour = settings.hour24 ? tm.tm_hour : (tm.tm_hour + 11) % 12 + 1;
+    lv_label_set_text_fmt(lblTime, "%02d:%02d", hour, tm.tm_min);
+    if (settings.hour24) lv_label_set_text_fmt(lblSec, "%02d", tm.tm_sec);
+    else lv_label_set_text(lblSec, tm.tm_hour < 12 ? "AM" : "PM");
+    lv_label_set_text_fmt(lblDate, "%s %02d.%02d", DAYS[tm.tm_wday], tm.tm_mday, tm.tm_mon + 1);
+    float h = (tm.tm_hour % 12 + tm.tm_min / 60.0f) / 12, m = (tm.tm_min + tm.tm_sec / 60.0f) / 60;
+    const lv_point_t c = { CX, CY };
+    const lv_point_t ends[5][2] = { { c, polar(h, 105) }, { c, polar(m, 148) }, { polar(h, 45), polar(h, 98) },
+                                    { polar(m, 45), polar(m, 141) }, { c, polar(tm.tm_sec / 60.0f, 165) } };
+    for (int i = 0; i < 5; i++) setLine(hands[i], handPts[i], ends[i], 2);
+}
+
+// ---------- Tacho (GPS des Handys über Gadgetbridge) ----------
+static void onMaxReset(lv_event_t *) { speedMax = 0; }
+static void gpsPower(bool on)
+{
+    bleSend(String("{\"t\":\"gps_power\",\"status\":") + (on ? "true" : "false") + "}");
+}
+static void updateSpeed()
+{
+    static bool wasConnected = false;
+    bool wanted = screenOn && lv_tileview_get_tile_act(tv) == tiles[T_SPEED];
+    if (wanted != state.gpsWanted || (bleConnected() && !wasConnected && wanted)) {
+        state.gpsWanted = wanted;
+        gpsPower(wanted);
+    }
+    wasConnected = bleConnected();
+    if (!wanted) return;
+    if (state.speed > 3 && millis() - state.gpsAt < 5000) uiWake();   // nur während der Fahrt anlassen
+    float factor = settings.mph ? 0.621371f : 1.0f;
+    bool fresh = state.gpsAt && millis() - state.gpsAt < 5000;
+    if (fresh) {
+        speedMax = max(speedMax, state.speed);
+        lv_label_set_text_fmt(speedValue, "%d", (int)lroundf(state.speed * factor));
+    } else {
+        lv_label_set_text(speedValue, "0");
+    }
+    lv_obj_set_style_text_opa(speedValue, fresh ? LV_OPA_COVER : LV_OPA_30, 0);
+    lv_label_set_text(speedUnit, settings.mph ? "mph" : "km/h");
+    String info = "Max. " + String((int)lroundf(speedMax * factor));
+    if (fresh) info += "\nHöhe " + String((int)state.altitude) + " m";
+    else info += bleConnected() ? "\nWarte auf GPS vom Handy..." : "\nKein Handy verbunden";
+    lv_label_set_text(speedInfo, info.c_str());
+}
+
+// ---------- Einstellungen ----------
+static void applyPower()
+{
+    setBrightness(settings.saver ? min(settings.brightness, 30) : settings.brightness);
+    netEnable(settings.wifi && !settings.saver);
+    setCpuFrequencyMhz(settings.saver ? 80 : 240);
+}
+static void buildSettings();
+// Display aus: alles abschalten oder verlangsamen, Bluetooth bleibt für Nachrichten an
+static void sleepMode(bool sleep)
+{
+    lv_indev_t *touch = lv_indev_get_next(nullptr);
+    if (touch) lv_timer_set_period(touch->driver->read_timer, sleep ? 150 : LV_INDEV_DEF_READ_PERIOD);
+    lv_timer_set_period(tickTimer, sleep ? 200 : 100);
+    if (sleep) {
+        if (!filesActive()) netEnable(false);
+        setCpuFrequencyMhz(80);
+    } else {
+        applyPower();
+    }
+}
+static void settingsChanged(bool rebuild)
+{
+    applyPower();
+    bool saved = settingsSave();
+    buildClock(tiles[T_CLOCK]);
+    updateClock();
+    for (int i = 0; i < T_COUNT; i++)
+        if (titles[i]) lv_obj_set_style_text_color(titles[i], lv_color_hex(ACCENTS[settings.accent]), 0);
+    uiMessagesChanged();
+    if (rebuild) lv_async_call([](void *) { buildSettings(); }, nullptr);   // nicht während des eigenen Ereignisses löschen
+    static bool warned = false;
+    if (!saved && !warned) { warned = true; uiAlert("Nicht gespeichert", "Keine SD-Karte gefunden. Die Einstellungen gelten nur bis zum Neustart."); }
+}
+static lv_obj_t *card(const char *title, int h)
+{
+    lv_obj_t *c = box(settingsList, 350, h, 24, 0x1A1A1E, 0, 0);
+    lv_obj_align(label(c, title), LV_ALIGN_TOP_LEFT, 20, 18);
+    return c;
+}
+static void onSwitch(lv_event_t *e)
+{
+    *(bool *)lv_event_get_user_data(e) = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    settingsChanged(false);
+}
+static void toggle(const char *title, bool *value)
+{
+    lv_obj_t *sw = lv_switch_create(card(title, 62));
+    lv_obj_set_size(sw, 76, 40);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -16, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(ACCENTS[settings.accent]), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
+    if (*value) lv_obj_add_state(sw, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(sw, onSwitch, LV_EVENT_VALUE_CHANGED, value);
+}
+struct SliderInfo { int *value; int step; const char *unit; lv_obj_t *text; };
+static void onSlider(lv_event_t *e)
+{
+    SliderInfo *i = (SliderInfo *)lv_event_get_user_data(e);
+    *i->value = lv_slider_get_value(lv_event_get_target(e)) * i->step;
+    lv_label_set_text_fmt(i->text, "%d %s", *i->value, i->unit);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) settingsChanged(false);
+    else if (i->value == &settings.brightness) applyPower();
+}
+static void slider(const char *title, SliderInfo *info, int lo, int hi)
+{
+    lv_obj_t *c = card(title, 112);
+    info->text = label(c, "", &font_de_20, ACCENTS[settings.accent]);
+    lv_label_set_text_fmt(info->text, "%d %s", *info->value, info->unit);
+    lv_obj_align(info->text, LV_ALIGN_TOP_RIGHT, -20, 18);
+    lv_obj_t *s = lv_slider_create(c);
+    lv_obj_set_size(s, 290, 16);
+    lv_obj_align(s, LV_ALIGN_BOTTOM_MID, 0, -24);
+    lv_obj_set_ext_click_area(s, 20);
+    lv_slider_set_range(s, lo / info->step, hi / info->step);
+    lv_slider_set_value(s, *info->value / info->step, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s, lv_color_hex(ACCENTS[settings.accent]), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_KNOB);
+    lv_obj_add_event_cb(s, onSlider, LV_EVENT_VALUE_CHANGED, info);
+    lv_obj_add_event_cb(s, onSlider, LV_EVENT_RELEASED, info);
+}
+static void onColor(lv_event_t *e)
+{
+    settings.accent = (int)(intptr_t)lv_event_get_user_data(e);
+    settingsChanged(true);
+}
+static void buildSettings()
+{
+    static SliderInfo brightness = { &settings.brightness, 5, "%", nullptr };
+    static SliderInfo timeout = { &settings.timeout, 5, "s", nullptr };
+    lv_obj_clean(settingsList);
+    slider("Helligkeit", &brightness, 10, 100);
+    slider("Display aus nach", &timeout, 10, 120);
+    toggle("Energiesparmodus", &settings.saver);
+    toggle("WLAN", &settings.wifi);
+    toggle("Nachrichten anzeigen", &settings.popup);
+    lv_obj_t *c = card("Farbe", 112);
+    for (int i = 0; i < ACCENT_COUNT; i++) {
+        lv_obj_t *d = lv_btn_create(c);
+        lv_obj_set_size(d, 50, 50);
+        lv_obj_align(d, LV_ALIGN_BOTTOM_LEFT, 30 + i * 80, -10);
+        lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(d, lv_color_hex(ACCENTS[i]), 0);
+        lv_obj_set_style_border_width(d, i == settings.accent ? 4 : 0, 0);
+        lv_obj_set_style_border_color(d, lv_color_white(), 0);
+        lv_obj_add_event_cb(d, onColor, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    toggle("Sekundenzeiger", &settings.seconds);
+    toggle("Digitalzeit", &settings.digital);
+    toggle("24-Stunden-Format", &settings.hour24);
+    toggle("Tempo in mph", &settings.mph);
+    lv_obj_t *note = wrapped(settingsList, "Energiesparen: dunkler, früher aus, WLAN aus, langsamerer Prozessor.", &font_de_20, 0x888888);
+    lv_obj_set_width(note, 320);
+}
+
+// ---------- Takt: Anzeige, Timer, Display aus ----------
+static void onBlocker(lv_event_t *) { lv_obj_del_async(blocker); blocker = nullptr; }
+
+static void tick(lv_timer_t *)
+{
+    static uint32_t lastSecond = 0;
+    if (digitalRead(0) == LOW) uiWake();          // BOOT-Taste weckt auch ohne Touch
+    updateSpeed();
+    lv_obj_t *act = lv_tileview_get_tile_act(tv);
+    static lv_obj_t *lastAct = nullptr;
+    if (act != lastAct) {                                   // Punkte unten
+        lastAct = act;
+        for (int i = 0; i < T_COUNT; i++) {
+            lv_obj_set_style_bg_color(dots[i], lv_color_hex(tiles[i] == act ? 0xFFFFFF : 0x55555A), 0);
+            lv_obj_set_width(dots[i], tiles[i] == act ? 18 : 8);
+        }
+    }
+    int timeout = settings.saver ? min(settings.timeout, 10) : settings.timeout;
+    if (otaOverlay) {                                       // Update-Modus: wach bleiben
+        if (overlay != otaOverlay) { otaOverlay = nullptr; otaEnable(false); }
+        else {
+            uiWake();
+            if (otaPercent() >= 0) lv_label_set_text_fmt(otaLabel, "Empfange... %d %%", otaPercent());
+        }
+    }
+    bool off = lv_disp_get_inactive_time(nullptr) > (uint32_t)timeout * 1000;
+    if (off && screenOn) {
+        screenOn = false;
+        setScreen(false);
+        sleepMode(true);
+        blocker = blocker ? blocker : lv_obj_create(lv_layer_sys());   // erster Tipp weckt nur
+        lv_obj_set_size(blocker, 410, 502);
+        lv_obj_set_style_opa(blocker, LV_OPA_TRANSP, 0);
+        lv_obj_add_event_cb(blocker, onBlocker, LV_EVENT_CLICKED, nullptr);
+    } else if (!off && !screenOn) {
+        screenOn = true;
+        sleepMode(false);
+        setScreen(true);
+        lv_obj_invalidate(lv_scr_act());
+    }
+    if (screenOn && time(nullptr) != lastSecond) {
+        lastSecond = time(nullptr);
+        updateClock();
+        setText(wifiLabel, netStatus().c_str());
+        if (act == tiles[T_NAV]) {
+            String d = !bleConnected() ? "Kein Handy verbunden"
+                     : !state.lastAt ? "Verbunden, noch keine Daten"
+                     : "Zuletzt: " + state.lastType + " vor " + String((millis() - state.lastAt) / 1000) + " s";
+            setText(navInfo, d.c_str());
+        }
+    }
+    uint32_t ms = swSum + (swRunning ? millis() - swStart : 0);
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%02u:%02u.%u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60), (unsigned)(ms / 100 % 10));
+    setText(swLabel, buf);
+    uint32_t left = cdLeft;
+    if (cdRunning) {
+        int32_t rest = cdEnd - millis();
+        left = rest > 0 ? (rest + 999) / 1000 : 0;
+        if (rest <= 0) { cdRunning = false; cdLeft = cdSeconds; uiAlert("Timer", "Die Zeit ist abgelaufen."); }
+    }
+    snprintf(buf, sizeof(buf), "%02u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
+    setText(cdLabel, buf);
+}
+
+void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
+{
+    setScreen = screenPower;
+    setBrightness = brightness;
+    applyPower();
+    pinMode(0, INPUT_PULLUP);
+    lv_obj_t *scr = lv_scr_act();
+    lv_disp_set_theme(nullptr, lv_theme_default_init(nullptr, lv_palette_main(LV_PALETTE_BLUE),
+                      lv_palette_main(LV_PALETTE_ORANGE), true, &font_de_20));
+    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    tv = lv_tileview_create(scr);
+    lv_obj_set_style_bg_color(tv, lv_color_black(), 0);
+    lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF);
+    for (int i = 0; i < T_COUNT; i++) tiles[i] = lv_tileview_add_tile(tv, i, 0, LV_DIR_HOR);
+
+    buildClock(tiles[T_CLOCK]);
+
+    lv_obj_t *p = page(tiles[T_MESSAGES], "Nachrichten");
+    msgList = lv_obj_create(p);
+    lv_obj_remove_style_all(msgList);
+    lv_obj_set_size(msgList, 362, 380);
+    lv_obj_set_flex_flow(msgList, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(msgList, 8, 0);
+
+    p = tiles[T_NAV];                                       // feste Positionen wegen des Pfeils
+    lv_obj_clear_flag(p, LV_OBJ_FLAG_SCROLLABLE);
+    titles[T_NAV] = label(p, "Navigation", &font_de_28, ACCENTS[settings.accent]);
+    lv_obj_align(titles[T_NAV], LV_ALIGN_TOP_MID, 0, 36);
+    navArrow = line(p, nullptr, 22, 0xFFFFFF);
+    navHead = line(p, nullptr, 22, 0xFFFFFF);
+    navDist = wrapped(p, "", &font_de_28, 0xFF9A3C);
+    lv_obj_align(navDist, LV_ALIGN_TOP_MID, 0, 238);
+    navText = wrapped(p, "", &font_de_28);
+    lv_label_set_long_mode(navText, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(navText, 350, 110);
+    lv_obj_align(navText, LV_ALIGN_TOP_MID, 0, 285);
+    navEta = wrapped(p, "", &font_de_20, 0xBBBBBB);
+    lv_obj_align(navEta, LV_ALIGN_TOP_MID, 0, 408);
+    navInfo = wrapped(p, "", &font_de_20, 0x666670);
+    lv_obj_align(navInfo, LV_ALIGN_TOP_MID, 0, 446);
+
+    p = page(tiles[T_SPEED], "Tempo");
+    speedValue = label(p, "0", &font_digits_110, CYAN);
+    speedUnit = label(p, "km/h", &font_de_28, 0xBBBBBB);
+    speedInfo = wrapped(p, "");
+    button(p, "Max. nullen", onMaxReset, nullptr, 220);
+
+    p = page(tiles[T_MUSIC], "Musik");
+    musicTrack = wrapped(p, "", &font_de_28);
+    musicArtist = wrapped(p, "", &font_de_20, 0xBBBBBB);
+    lv_obj_t *r = row(p);
+    button(r, LV_SYMBOL_PREV, onMusic, (void *)"previous", 100);
+    button(r, LV_SYMBOL_PLAY LV_SYMBOL_PAUSE, onMusic, (void *)"playpause", 100, 0x1F5FAF);
+    button(r, LV_SYMBOL_NEXT, onMusic, (void *)"next", 100);
+    r = row(p);
+    button(r, LV_SYMBOL_VOLUME_MID, onMusic, (void *)"volumedown", 150);
+    button(r, LV_SYMBOL_VOLUME_MAX, onMusic, (void *)"volumeup", 150);
+
+    p = page(tiles[T_TIMER], "Stoppuhr");
+    swLabel = label(p, "", &font_de_28);
+    r = row(p);
+    button(r, "Start/Stopp", onStopwatch);
+    button(r, "Nullen", onStopwatchReset);
+    label(p, "Timer", &font_de_28, 0x4DA3FF);
+    cdLabel = label(p, "", &font_de_28);
+    r = row(p);
+    button(r, "-1 Min", onTimerChange, (void *)(intptr_t)-60);
+    button(r, "+1 Min", onTimerChange, (void *)(intptr_t)60);
+    r = row(p);
+    button(r, "Start/Pause", onTimerStart, nullptr, 170, 0x1F5FAF);
+    button(r, "Reset", onTimerReset);
+
+    p = page(tiles[T_MORE], "Mehr");
+    wifiLabel = wrapped(p, "", &font_de_20, 0xBBBBBB);
+    button(p, LV_SYMBOL_WIFI " WLAN verbinden", onWifi, nullptr, 340);
+    button(p, LV_SYMBOL_SD_CARD " Dateien über WLAN", onFiles, nullptr, 340);
+    button(p, LV_SYMBOL_SD_CARD " Dateien über Hotspot", onFiles, (void *)1, 340);
+    button(p, LV_SYMBOL_CALL " Handy klingeln lassen", onFindPhone, (void *)1, 340);
+    button(p, "Klingeln stoppen", onFindPhone, nullptr, 340);
+    button(p, LV_SYMBOL_DOWNLOAD " Update über Bluetooth", onUpdateMode, nullptr, 340);
+
+    p = page(tiles[T_SETTINGS], "Einstellungen");
+    settingsList = lv_obj_create(p);
+    lv_obj_remove_style_all(settingsList);
+    lv_obj_set_size(settingsList, 362, 370);
+    lv_obj_set_flex_flow(settingsList, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(settingsList, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(settingsList, 10, 0);
+    buildSettings();
+
+    // Seitentitel merken (Farbwechsel) und Seitenpunkte anlegen
+    for (int i = 0; i < T_COUNT; i++)
+        if (i != T_CLOCK && i != T_NAV) titles[i] = lv_obj_get_child(tiles[i], 0);
+    lv_obj_t *bar = lv_obj_create(scr);
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_size(bar, LV_SIZE_CONTENT, 10);
+    lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(bar, 7, 0);
+    lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -6);
+    for (int i = 0; i < T_COUNT; i++) dots[i] = box(bar, 8, 8, 4, 0x55555A, 0, 0);
+
+    uiMessagesChanged();
+    uiNavChanged();
+    uiMusicChanged();
+    tickTimer = lv_timer_create(tick, 100, nullptr);
+}

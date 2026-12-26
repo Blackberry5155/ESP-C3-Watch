@@ -1,0 +1,94 @@
+/*
+ * SmartWatch für Waveshare ESP32-S3-Touch-AMOLED-2.06
+ * Arduino IDE: ESP32S3 Dev Module, PSRAM "OPI PSRAM", Flash "16MB", Partition "16M Flash (3MB APP/9.9MB FATFS)", USB CDC On Boot "Enabled"
+ * Handy: Android mit der App Gadgetbridge (Gerätetyp Bangle.js), siehe README.md
+ */
+#include <esp_display_panel.hpp>
+#include <driver/i2c_master.h>
+#include <esp_lcd_panel_ops.h>
+#include <drivers/lcd/port/esp_lcd_co5300.h>
+#include "lvgl_v8_port.h"
+#include "app.h"
+
+using namespace esp_panel::drivers;
+using namespace esp_panel::board;
+
+SET_LOOP_TASK_STACK_SIZE(12 * 1024);
+
+State state;
+volatile bool displayOff = false;
+static Board *board = nullptr;
+static i2c_master_dev_handle_t pmu = nullptr;     // AXP2101 am selben I2C-Bus wie der Touch
+
+static void screenPower(bool on)
+{
+    auto panel = board->getLCD()->getRefreshPanelHandle();
+    displayOff = !on;
+    if (on) esp_lcd_panel_disp_sleep(panel, false);
+    board->getLCD()->setDisplayOnOff(on);
+    if (!on) esp_lcd_panel_disp_sleep(panel, true);
+}
+
+static void brightness(int percent)
+{
+    esp_lcd_panel_co5300_set_brightness(board->getLCD()->getRefreshPanelHandle(), percent);
+}
+
+static void pmuBegin()
+{
+    i2c_master_bus_handle_t bus = nullptr;
+    if (i2c_master_get_bus_handle(0, &bus) != ESP_OK) return;
+    i2c_device_config_t cfg = {};
+    cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    cfg.device_address = 0x34;
+    cfg.scl_speed_hz = 400000;
+    if (i2c_master_bus_add_device(bus, &cfg, &pmu) != ESP_OK) pmu = nullptr;
+}
+
+static bool pmuRead(uint8_t reg, uint8_t &value)
+{
+    return pmu && i2c_master_transmit_receive(pmu, &reg, 1, &value, 1, 20) == ESP_OK;
+}
+
+static void batteryTimer(lv_timer_t *)
+{
+    uint8_t v;
+    if (pmuRead(0xA4, v) && v <= 100) state.battery = v;
+    if (pmuRead(0x01, v)) state.charging = ((v >> 5) & 0x03) == 1;
+}
+
+void setup()
+{
+    Serial.begin(115200);
+    heap_caps_malloc_extmem_enable(512);          // internen Speicher fuer Funk und SD freihalten
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);   // Schweiz
+    tzset();
+
+    board = new Board();
+    if (!board->init() || !board->begin()) { Serial.println("Board-Start fehlgeschlagen"); board = nullptr; return; }
+    if (!lvgl_port_init(board->getLCD(), board->getTouch())) { Serial.println("LVGL-Start fehlgeschlagen"); board = nullptr; return; }
+
+    settingsLoad();
+    netBegin();
+
+    lvgl_port_lock(-1);
+    pmuBegin();
+    lv_timer_create(batteryTimer, 10000, nullptr);
+    batteryTimer(nullptr);
+    uiBegin(screenPower, brightness);
+    lvgl_port_unlock();
+
+    bleBegin();
+    Serial.println("SmartWatch bereit");
+}
+
+void loop()
+{
+    if (board) {
+        blePoll();
+        netPoll();
+        otaPoll();
+        diagPoll();
+    }
+    delay(displayOff && !filesActive() ? 50 : 5);
+}
