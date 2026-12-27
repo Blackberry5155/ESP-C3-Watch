@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,7 +49,8 @@ class WatchPage(
     val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit
 )
 class UpdatePage(
-    val watch: WatchState, val state: Firmware.State, val releases: Result<List<Firmware.Release>>?, val reload: () -> Unit,
+    val watch: WatchState, val state: Firmware.State, val releases: Result<List<Firmware.Release>>?,
+    val branches: List<Firmware.Release>, val branch: String, val setBranch: (String) -> Unit, val reload: () -> Unit,
     val install: (Firmware.Release) -> Unit, val pickFile: () -> Unit, val cancel: () -> Unit, val close: () -> Unit, val app: AppPage
 )
 class AppPage(
@@ -230,9 +232,22 @@ fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: Setting
             else -> {
                 val all = p.releases?.getOrNull()
                 val newest = all?.firstOrNull()
+                val test = p.branches.firstOrNull { it.branch == p.branch }
+                if (all != null) BranchChoice(p)
                 when {
                     p.releases == null -> { Small("Suche die neuste Version auf GitHub"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     all == null -> { Small("GitHub ist gerade nicht erreichbar.", MaterialTheme.colorScheme.error); Second("Nochmal versuchen", click = p.reload) }
+                    p.branch != Firmware.MAIN && test == null -> {
+                        Small("Von diesem Branch gibt es keine fertige Firmware. Wähle einen anderen.", MaterialTheme.colorScheme.error)
+                        Second("Nochmal suchen", click = p.reload)
+                    }
+                    test != null -> {
+                        Text("Version ${test.version} vom ${test.date}")
+                        if (test.notes.isNotEmpty()) Small(test.notes.take(600))
+                        Small("Das ist eine Testversion und kann Fehler haben. Zurück geht es unter „Alle Versionen der Uhr“.")
+                        Big("Version ${test.version} installieren", p.watch.awake) { p.install(test) }
+                        Second("Nochmal suchen", click = p.reload)
+                    }
                     newest == null -> { Small("Auf GitHub gibt es noch keine fertige Version."); Second("Nochmal suchen", click = p.reload) }
                     !installed.isNullOrEmpty() && !Protocol.isNewer(newest.version, installed) -> {
                         Text("Die Uhr ist aktuell.", color = MaterialTheme.colorScheme.primary)
@@ -267,6 +282,26 @@ fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: Setting
         }
         Second(if (older) "Ausblenden" else "Anzeigen") { older = !older }
     }
+}
+
+/** Woher die Firmware kommt: main (fertige Versionen) oder der neuste Stand eines anderen Branches. */
+@Composable private fun BranchChoice(p: UpdatePage) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { open = true }, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text("Branch"); Small(p.branch) }
+        Text("Ändern", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+    }
+    if (open) AlertDialog({ open = false }, { TextButton({ open = false }) { Text("Schliessen") } }, title = { Text("Branch wählen") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            for ((name, info) in listOf(Firmware.MAIN to "Fertige Versionen") + p.branches.map { it.branch!! to "${it.version} vom ${it.date}" })
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(name == p.branch, role = Role.RadioButton) { p.setBranch(name); open = false },
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    RadioButton(name == p.branch, null)
+                    Column(Modifier.weight(1f)) { Text(name); Small(info) }
+                }
+            if (p.branches.isEmpty()) Small("Andere Branches erscheinen hier, sobald GitHub sie gebaut hat.")
+        }
+    })
 }
 
 @Composable private fun PhoneApp(p: AppPage) = Card {

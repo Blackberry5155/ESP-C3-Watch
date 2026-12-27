@@ -10,7 +10,10 @@ object Firmware {
     const val REPO = "Blackberry5155/ESP-C3-Watch"
     private const val MAX = 3 * 1024 * 1024      // Grösse des Programmbereichs (app3M_fat9M_16MB)
 
-    data class Release(val version: String, val date: String, val notes: String, val url: String, val size: Int, val sha256: String?)
+    const val MAIN = "main"
+    private const val BRANCH = "branch/"
+
+    data class Release(val version: String, val date: String, val notes: String, val url: String, val size: Int, val sha256: String?, val branch: String? = null)
     sealed interface State {
         data object Idle : State
         data class Busy(val text: String, val progress: Float?) : State
@@ -30,10 +33,19 @@ object Firmware {
                 bin.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:"))
         }.sortedWith { a, b -> if (Protocol.isNewer(a.version, b.version)) -1 else if (Protocol.isNewer(b.version, a.version)) 1 else 0 }
     }
-    class Releases(val watch: List<Release>, val app: List<Release>)
+    /** Vorabversionen „branch/<Name>“ mit dem neusten Stand jedes Branches. Die Version steht im Dateinamen. */
+    fun branches(json: String): List<Release> {
+        val all = JSONArray(json)
+        val files = (0 until all.length()).map(all::getJSONObject).associate { it.getString("tag_name").removePrefix(BRANCH) to it.getJSONArray("assets") }
+        return parse(json, BRANCH).map { r ->
+            val name = files.getValue(r.version).getJSONObject(0).getString("name")
+            r.copy(version = name.removePrefix("SmartWatch-").removeSuffix(".bin"), branch = r.version)
+        }.sortedBy { it.branch!!.lowercase() }
+    }
+    class Releases(val watch: List<Release>, val app: List<Release>, val branches: List<Release>)
     suspend fun releases() = withContext(Dispatchers.IO) {
         val json = Http.text("https://api.github.com/repos/$REPO/releases?per_page=100")
-        Releases(parse(json), parse(json, "app-", ".apk"))
+        Releases(parse(json), parse(json, "app-", ".apk"), branches(json))
     }
 
     /** Liefert null, wenn die Datei ein Programm für diese Uhr sein kann. */

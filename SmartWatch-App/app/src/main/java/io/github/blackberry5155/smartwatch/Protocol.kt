@@ -45,7 +45,7 @@ object Protocol {
 
     /** 2.10.0 ist neuer als 2.9.1; ein „v“ davor stört nicht. */
     fun isNewer(candidate: String, current: String): Boolean {
-        fun parts(v: String) = Regex("\\d+").findAll(v).map { it.value.toInt() }.toList()
+        fun parts(v: String) = Regex("\\d+").findAll(v).mapNotNull { it.value.toIntOrNull() }.toList()
         val a = parts(candidate); val b = parts(current)
         for (i in 0 until maxOf(a.size, b.size)) {
             val d = a.getOrElse(i) { 0 } - b.getOrElse(i) { 0 }

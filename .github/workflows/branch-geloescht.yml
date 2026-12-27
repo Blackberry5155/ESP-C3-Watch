@@ -1,0 +1,16 @@
+# Entfernt die Vorabversion eines gelöschten Branches, damit die Handy-App ihn nicht mehr anbietet.
+name: Branch gelöscht
+on: delete
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    if: github.event.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: branch/${{ github.event.ref }}
+    steps:
+      - run: if gh release view "$TAG" > /dev/null 2>&1; then gh release delete "$TAG" --yes --cleanup-tag; fi

@@ -64,7 +64,7 @@ Danach gehen Updates kabellos über die App.
 Alles Weitere steht in der [ausführlichen Anleitung](SmartWatch/README.md).
 
 ## Aktualisieren
-In der App auf der Seite **Update**, an der Uhr dann **Installieren** antippen. Bricht die Übertragung ab, bleibt die alte Version.
+In der App auf der Seite **Update**, an der Uhr dann **Installieren** antippen. Bricht die Übertragung ab, bleibt die alte Version. Unter **Branch** lässt sich statt `main` die Testversion eines anderen Branches wählen.
 
 **Von Firmware 2.1.0 oder älter auf 2.2.0:** zuerst die App auf 1.3.0 bringen, dann die Uhr aktualisieren, dann einmal koppeln. Ältere Apps können sich mit der neuen Firmware nicht verbinden.
 

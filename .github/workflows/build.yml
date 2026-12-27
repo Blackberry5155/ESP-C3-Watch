@@ -1,15 +1,21 @@
 # Fremde Actions sind auf einen Commit festgelegt, damit niemand sie nachträglich austauschen kann.
 # Prüft Firmware und App. Auf main entsteht für jede neue FW_VERSION ein Release, das die Handy-App als Update anbietet.
+# Jeder andere Branch hat eine Vorabversion „branch/<Name>“ mit seinem neusten Stand, in der App unter Update wählbar.
 name: Build
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
 permissions:
   contents: read
+# Ein neuer Push auf einen Branch ersetzt den laufenden Bau, auf main läuft jeder fertig.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   firmware:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository    # eigene Branches prüft schon der Push
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -30,6 +36,7 @@ jobs:
           path: out/SmartWatch.ino.bin
 
   app:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository    # eigene Branches prüft schon der Push
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,7 +52,7 @@ jobs:
       - run: ./gradlew testDebugUnitTest assembleDebug
 
   release:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [firmware, app]
     runs-on: ubuntu-latest
     permissions:
@@ -67,9 +74,35 @@ jobs:
           mv SmartWatch.ino.bin "SmartWatch-$version.bin"
           gh release create "v$version" "SmartWatch-$version.bin" --target "$GITHUB_SHA" --title "SmartWatch $version" --notes "$(git log -1 --format=%b | grep -v -E '^(Co-Authored-By|Claude-Session):' || true)"
 
+  branch:
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    needs: firmware
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: branch/${{ github.ref_name }}
+      BRANCH: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: firmware
+      # Der Tag zeigt auf main: Auf einen Commit, der diese Datei ändert, darf das Token keinen setzen. Der echte Stand steht im Text.
+      - name: Vorabversion ersetzen
+        run: |
+          version=$(sed -n 's/.*FW_VERSION = "\([0-9.]*\)".*/\1/p' SmartWatch/app.h)
+          test -n "$version"
+          mv SmartWatch.ino.bin "SmartWatch-$version.bin"
+          if gh release view "$TAG" > /dev/null 2>&1; then gh release delete "$TAG" --yes --cleanup-tag; fi
+          gh release create "$TAG" "SmartWatch-$version.bin" --prerelease --latest=false --title="$BRANCH" --notes="$(git log -1 --format='%h: %s')"
+
   # Braucht die Secrets SMARTWATCH_KEYSTORE_BASE64 und SMARTWATCH_KEYSTORE_PASSWORD, sonst entsteht kein App-Release.
   release-app:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: app
     runs-on: ubuntu-latest
     permissions:

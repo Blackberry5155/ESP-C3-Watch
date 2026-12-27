@@ -97,11 +97,14 @@ Die Navigationsseite zeigt eine Karte von OpenStreetMap um die eigene Position (
 ## Update
 Die Version der Uhr steht unter **Mehr**. In der Handy-App unter **Update** (Display der Uhr dabei einschalten):
 - **Neuste Version:** kommt aus den GitHub-Releases dieses Repositorys, ältere stehen unter **Alle Versionen der Uhr**.
+- **Branch:** `main` steht für die fertigen Versionen. Jeder andere Branch bietet seinen neusten Stand als Testversion an.
 - **Eigene Version für die Uhr:** in der Arduino IDE **Sketch → Kompilierte Binärdatei exportieren**, die Datei `SmartWatch.ino.bin` (nicht `merged` oder `bootloader`) aufs Handy kopieren und wählen.
 
 An der Uhr mit **Installieren** bestätigen. Bricht die Übertragung ab, bleibt die alte Version. Ohne Handy geht es auch mit `tools/update.html` in Chrome am PC: an der Uhr **Mehr → Update vom Handy** öffnen und am Handy Bluetooth ausschalten. Beim ersten Mal den PC vorher über **Mehr → Handy koppeln** koppeln.
 
 Die Handy-App aktualisiert sich auf derselben Seite unter **Handy-App**. Beim ersten Mal fragt Android, ob die App Apps installieren darf.
+
+Nach jedem Push auf einen anderen Branch als `main` baut GitHub dessen Firmware und ersetzt die Vorabversion mit dem Tag `branch/<Name>`. Einige Minuten später steht sie in der App. Wird der Branch gelöscht, verschwindet auch sie.
 
 Ein Release der Uhr entsteht von selbst: `FW_VERSION` in `app.h` erhöhen und auf `main` übernehmen. Die Handy-App hat eigene Releases mit dem Tag `app-<versionName>` und einer Datei `SmartWatch-App-<versionName>.apk`. `versionName` und `versionCode` stehen in `SmartWatch-App/app/build.gradle.kts`, beide erhöhen. Auch das geht auf `main` von selbst, wenn im Repository unter **Settings → Secrets and variables → Actions** die Secrets `SMARTWATCH_KEYSTORE_BASE64` (die Schlüsseldatei als Base64) und `SMARTWATCH_KEYSTORE_PASSWORD` stehen.
 

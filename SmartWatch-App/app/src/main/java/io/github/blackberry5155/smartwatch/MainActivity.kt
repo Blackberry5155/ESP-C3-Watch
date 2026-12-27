@@ -90,12 +90,15 @@ class MainActivity : ComponentActivity() {
             }
             LaunchedEffect(steps) { loadApps() }
             var quiet by remember { mutableStateOf(Hub.settings.getBoolean("dnd", true)) }
+            var branch by remember { mutableStateOf(Hub.settings.getString("branch", null) ?: Firmware.MAIN) }
             SmartWatchTheme {
                 Main(
                     WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove, Hub::pairAgain),
                     LookPage(watch, look, ownPictures, { withContext(Dispatchers.IO) { Hub.pictures.bitmap(it) } }, Hub.custom::change,
                         { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, ::removePicture, photo, ::crop, { photo = null }),
-                    UpdatePage(watch, firmware, releases?.map { it.watch }, ::load, { r -> Firmware.install(r.version) { Firmware.download(r, progress = it) } },
+                    UpdatePage(watch, firmware, releases?.map { it.watch }, releases?.getOrNull()?.branches.orEmpty(), branch,
+                        { branch = it; Hub.settings.edit().putString("branch", it).apply() }, ::load,
+                        { r -> Firmware.install(r.version + r.branch?.let { " ($it)" }.orEmpty()) { Firmware.download(r, progress = it) } },
                         { file.launch(arrayOf("*/*")) }, Firmware::cancel, { Firmware.state.value = Firmware.State.Idle },
                         AppPage(BuildConfig.VERSION_NAME, update, releases?.getOrNull()?.app, { AppUpdate.install(this, it) }, { AppUpdate.cancel(this) },
                             { AppUpdate.state.value = Firmware.State.Idle })),

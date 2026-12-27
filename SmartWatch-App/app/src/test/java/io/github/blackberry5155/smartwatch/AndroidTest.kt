@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.location.Location
 import android.os.Process
 import android.service.notification.StatusBarNotification
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -169,17 +171,19 @@ class AndroidTest {
         assertEquals(listOf(true, true, false, false), rings)
     }
     private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle, phone: Firmware.State = Firmware.State.Idle,
-                     look: Customizer.State = Customizer.State(Look()), photo: Bitmap? = null, change: ((Look) -> Look) -> Unit = {}, then: () -> Unit = {}) {
+                     look: Customizer.State = Customizer.State(Look()), photo: Bitmap? = null, start: String = Firmware.MAIN, change: ((Look) -> Look) -> Unit = {}, then: () -> Unit = {}) {
         fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
         val steps = listOf(s("Bluetooth", true), s("Zugriff auf Mitteilungen", ok, true), s("Bedienungshilfe", ok, true), s("Kontakte", true))
         val box = if (!ok) emptyList() else listOf(Outbox.Item(1, ChatApp.WHATSAPP, "Anna Müller", "Ich bin in zehn Minuten da, fangt schon mal an", 0, Outbox.Status.WAITING, "wartet: Handy entsperren"),
             Outbox.Item(2, ChatApp.SIGNAL, "Lea", "Super, danke!", 0, Outbox.Status.SENT, "gesendet"))
         val releases = Result.success(listOf(Firmware.Release("2.1.0", "2027-01-10", "Neue Zifferblätter", "u", 1, null), Firmware.Release("2.0.0", "2026-12-27", "", "u", 1, null)))
+        val branches = listOf(Firmware.Release("2.4.1", "2027-01-12", "abc1234: Tiefschlaf", "u", 1, null, "claude/sprache-gemini-boot"))
         compose.setContent {
+            val branch = remember { mutableStateOf(start) }
             SmartWatchTheme(dark) {
                 Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}),
                     LookPage(watch, look, emptyList(), { Pictures(app).bitmap(it) }, change, {}, {}, photo, {}, {}),
-                    UpdatePage(watch, state, releases, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
+                    UpdatePage(watch, state, releases, branches, branch.value, { branch.value = it }, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
                     SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}), tab)
             }
         }
@@ -200,6 +204,21 @@ class AndroidTest {
     @Test fun code() { page("code", 0, true, connected.copy(connected = false, trust = Trust.CODE), true, Firmware.State.Busy("", null)) }
     @Test fun suche() { page("suche", 0, true, WatchState(), false) }
     @Test fun update() { page("update", 2, true, connected, true); compose.onNodeWithText("Version 2.1.0 installieren").assertIsEnabled(); compose.onNodeWithText("Anzeigen").performClick(); compose.onNodeWithText("2027-01-10").assertExists() }
+    @Test fun branchWaehlen() = page("branch", 2, true, connected.copy(firmware = "2.4.1"), true) {
+        compose.onNodeWithText("Die Uhr ist aktuell.").assertExists()
+        compose.onNodeWithText("Ändern").performClick(); compose.onNodeWithText("claude/sprache-gemini-boot").performClick()
+        compose.onNodeWithText("Branch wählen").assertDoesNotExist(); compose.onNodeWithText("Version 2.4.1 vom 2027-01-12").assertExists()
+        compose.onNodeWithText("Version 2.4.1 installieren").assertIsEnabled()
+    }
+    @Test fun branchWeg() = page("branch-weg", 2, false, connected, true, start = "alt") { compose.onNodeWithText("Von diesem Branch gibt es keine fertige Firmware. Wähle einen anderen.").assertExists() }
+    @Test fun `Branches aus den Releases lesen`() {
+        fun r(tag: String, file: String, draft: Boolean = false) = """{"tag_name":"$tag","draft":$draft,"published_at":"2027-01-12T10:00:00Z","body":"x","assets":[{"name":"$file","size":5,"browser_download_url":"https://github.com/${Firmware.REPO}/releases/download/$tag/$file","digest":"sha256:${"a".repeat(64)}"}]}"""
+        val json = "[" + listOf(r("branch/z-17668700001234567", "SmartWatch-2.5.0.bin"), r("branch/claude/v9", "SmartWatch-2.4.1.bin"), r("branch/x", "x.bin", true), r("v2.4.0", "SmartWatch-2.4.0.bin"), r("app-1.6.0", "a.apk"))
+            .joinToString() + ",{\"tag_name\":\"branch/leer\",\"assets\":[]}]"
+        val all = Firmware.branches(json)
+        assertEquals(listOf("claude/v9" to "2.4.1", "z-17668700001234567" to "2.5.0"), all.map { it.branch to it.version }); all.forEach(Firmware::checkSource)
+        assertEquals(listOf("2.4.0"), Firmware.parse(json).map { it.version })
+    }
     @Test fun appLaden() { page("app-laden", 2, true, connected, true, phone = Firmware.State.Busy("Die App wird geladen", 0.42f)) }
     @Test fun laden() { page("laden", 2, false, connected, true, Firmware.State.Busy("Wird auf die Uhr übertragen", 0.42f)) }
     @Test fun einstellungen() { page("einstellungen", 3, false, connected, false) }
