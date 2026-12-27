@@ -1,9 +1,10 @@
 /*
  * SmartWatch für Waveshare ESP32-S3-Touch-AMOLED-2.06
  * Arduino IDE: ESP32S3 Dev Module, PSRAM "OPI PSRAM", Flash "16MB", Partition "16M Flash (3MB APP/9.9MB FATFS)", USB CDC On Boot "Enabled"
- * Handy: Android mit der App Gadgetbridge (Gerätetyp Bangle.js), siehe README.md
+ * Handy: Android mit der App aus dem Ordner SmartWatch-App, siehe README.md
  */
 #include <esp_display_panel.hpp>
+#include <Preferences.h>
 #include <driver/i2c_master.h>
 #include <esp_lcd_panel_ops.h>
 #include <drivers/lcd/port/esp_lcd_co5300.h>
@@ -109,6 +110,7 @@ void setup()
     settingsLoad();
     contactsLoad();
     netBegin();
+    { Preferences old; if (old.begin("gemini")) { old.clear(); old.end(); } }    // Schlüssel aus früheren Versionen löschen
 
     lvgl_port_lock(-1);
     pmuBegin();

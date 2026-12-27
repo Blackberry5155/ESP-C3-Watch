@@ -14,7 +14,7 @@ static const uint32_t FIND_PHONE = 60000, MAX_CHECK = 90000, QUIET = 10000;     
 RTC_DATA_ATTR static bool startNow = false, wantVibration = true;
 RTC_DATA_ATTR static time_t nextCheck = 0;
 RTC_DATA_ATTR static uint16_t used = 0;
-RTC_DATA_ATTR static char stash[6000];            // Mitteilungen: Uhrzeit, Länge, Zeile von Gadgetbridge
+RTC_DATA_ATTR static char stash[6000];            // Mitteilungen: Uhrzeit, Länge, Zeile vom Handy
 struct Head { uint32_t at; uint16_t length; } __attribute__((packed));
 
 static void keep(const std::string &line)
@@ -90,6 +90,7 @@ static void checkPhone()
 {
     setCpuFrequencyMhz(80);
     batteryBeginAlone();
+    bleShortVisit = true;
     bleBegin();
     uint32_t start = millis(), low = 0;
     bool was = false;

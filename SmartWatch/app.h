@@ -12,22 +12,24 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
+static const char *const FW_VERSION = "2.0.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
-struct ChatLine { String text; bool mine; time_t at; };
-struct ReplyWay { uint32_t id, at; };         // Mitteilung, über die das Handy noch eine Nachricht verschicken kann
+struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
 struct Chat {
     uint32_t uid; int app; String name;
     uint32_t id;                              // letzte Mitteilung
-    std::vector<ReplyWay> ways;               // neueste zuletzt; Gadgetbridge erlaubt pro Mitteilung eine Antwort
-    bool saved;                               // steht in der Kontaktdatei
+    bool saved, book;                         // hat schon geschrieben / steht im Telefonbuch vom Handy
     int unread;
     std::vector<ChatLine> lines;              // älteste zuerst
 };
+static const int NAV_ICON = 64;
 struct State {
-    std::vector<Chat> chats;                  // alle Kontakte, zuletzt aktive zuerst
+    std::vector<Chat> chats;                  // alle Kontakte, zuletzt aktive zuerst, dann nach Name
     std::vector<Message> messages;            // neueste zuerst
+    bool phoneApp = false;                    // die SmartWatch-App ist verbunden
     String navText, navDistance, navEta, navAction;
+    uint8_t navIcon[NAV_ICON * NAV_ICON / 8]; bool hasNavIcon = false;   // Pfeil aus Google Maps, 1 Bit pro Punkt
     String artist, track; bool playing = false;
     String weather;
     int battery = -1; bool charging = false;
@@ -54,7 +56,10 @@ void blePoll(void (*line)(const std::string &) = nullptr);   // Zeilen empfangen
 void bleStop();                               // vor dem Tiefschlaf sauber trennen
 bool bleConnected();
 extern bool uiTest;                           // Testbetrieb (diag.cpp): nichts mit dem Handy austauschen
-void bleSend(const String &json);             // eine Zeile an Gadgetbridge
+void bleSend(const String &json);             // eine Zeile an das Handy
+uint32_t bleVoiceChunk();                     // so viele Bytes passen in ein Tonpaket
+void bleSendVoice(uint32_t offset, const uint8_t *data, size_t length);
+extern bool bleShortVisit;                    // Kontrolle im Tiefschlaf: das Handy soll nur Mitteilungen schicken
 
 // Protokoll (gadgetbridge.cpp)
 void gbHandleLine(const std::string &line);
@@ -62,15 +67,19 @@ void gbSetTime(const std::string &line);
 bool gbIsMessage(const std::string &line);
 extern time_t chatTime;                       // Uhrzeit für neue Chatzeilen; 0 = jetzt
 String jsonQuote(const String &s);
-void chatAppend(Chat &c, const String &text, bool mine);
-int  chatWays(Chat &c);                       // so viele Nachrichten lassen sich noch direkt verschicken
-uint32_t chatTakeWay(Chat &c);                // Mitteilungsnummer zum Antworten; 0 = keine
-void chatAdd(int app, const String &name);    // Kontakt ohne Verlauf
+uint32_t newId();                             // Nummer für einen Auftrag ans Handy
+void chatSend(uint32_t uid, const String &text);   // eigene Nachricht anhängen und dem Handy übergeben
+void chatAdd(int app, const String &name, bool book);   // Kontakt ohne Verlauf
+void chatSort();                              // Kontakte ohne Verlauf nach Name ordnen
+char nameLetter(const String &name);          // A bis Z, sonst #
 
 // Kontakte (contacts.cpp)
-static const size_t MAX_CONTACTS = 150;
+static const size_t MAX_CONTACTS = 600;
 void contactsLoad();
 bool contactSave(int app, const String &name);
+void contactsCheck(const String &phoneRevision);
+void contactsReceive(int app, const String &name);
+void contactsFinish(const String &phoneRevision, size_t count);
 
 // Netzwerk und Dateien (net.cpp)
 void netBegin();
@@ -98,6 +107,7 @@ void filesStop();
 static const int STEP_GOAL = 10000;            // Tagesziel
 bool stepsBegin();
 void stepsPoll();
+void stepsReport();                           // Stand von heute ans Handy
 void stepsDiag();
 void stepsSleep();                            // speichern und Sensor abschalten
 void uiGoalReached();
@@ -124,11 +134,11 @@ bool micStart();
 int  micRead(int16_t *mono, int samples);
 void micStop();
 
-// Gemini (ai.cpp). Aufrufe nur unter lvgl_port_lock()
+// Gemini und Diktat über das Handy (ai.cpp). Aufrufe nur unter lvgl_port_lock()
 enum AiKind { AI_ASK, AI_REPLY };             // Frage beantworten / gesprochene Nachricht aufschreiben
 enum AiPhase { AI_IDLE, AI_RECORDING, AI_WAITING };
-bool aiHasKey();
-bool aiSetKey(String key, String model);
+void aiAck(uint32_t id, uint32_t offset);     // vom Handy: Ton bis hier angekommen
+void aiResult(uint32_t id, const String &status, const String &question, const String &text);   // status: note, ok, fail
 bool aiStartVoice(AiKind kind);               // false = letzter Auftrag läuft noch
 bool aiStartText(const String &question);
 void aiFinish();                              // Aufnahme beenden und absenden
@@ -138,6 +148,7 @@ AiPhase aiPhase();
 AiKind aiKind();
 int  aiLevel();                               // Lautstärke 0..32767
 int  aiSeconds();
+void uiAiNote(AiKind kind, const String &question, const String &text);
 void uiAiDone(AiKind kind, bool ok, const String &question, const String &text);
 
 // Karte (map.cpp)
@@ -155,11 +166,13 @@ void uiWake();                                // hält das eingeschaltete Displa
 void uiBootButton();                          // Display ein/aus
 void uiMessagesChanged();
 void uiNewMessage();
+void uiChatChanged(uint32_t uid);              // offenen Chat neu zeichnen
 void uiShowMessages();
 void uiShowNav();
 void uiShowClock();
 void uiNavChanged();
 void uiMusicChanged();
 void uiWeatherChanged();
+void uiUpdateOffer(const String &version);
 void uiCall(const String &cmd, const String &who);
 void uiAlert(const String &title, const String &text);

@@ -1,6 +1,7 @@
 // Oberfläche. 410 x 502, abgerundete Ecken: Ränder freihalten.
 #include <time.h>
 #include <math.h>
+#include <algorithm>
 #include "app.h"
 
 enum Tile { T_CLOCK, T_MESSAGES, T_AI, T_NAV, T_SPEED, T_MUSIC, T_TIMER, T_MORE, T_SETTINGS, T_APPS, T_COUNT };
@@ -16,7 +17,7 @@ static void (*setBrightness)(int);
 static const uint32_t ACCENTS[ACCENT_COUNT] = { 0x3BD12F, 0xFF7A00, 0x2F9BFF, 0xFF3040 };
 static const char *ACCENT_NAMES[ACCENT_COUNT] = { "Grün", "Orange", "Blau", "Rot" };
 static const uint32_t CYAN = 0x22E6E0;
-static lv_obj_t *titles[T_COUNT], *navArrow, *navHead, *navInfo;
+static lv_obj_t *titles[T_COUNT], *navArrow, *navHead, *navIcon, *navInfo;
 static lv_obj_t *mapImg, *mapDot, *mapHeading, *mapCredit, *mapZoom[2];
 static lv_point_t headingPts[2];
 static lv_point_t arrowPts[8], headPts[3];
@@ -199,6 +200,7 @@ static void onKey(lv_event_t *e)
     lv_obj_t *ta = (lv_obj_t *)lv_event_get_user_data(e);
     const char *key = lv_btnmatrix_get_btn_text(kb, lv_btnmatrix_get_selected_btn(kb));
     if (!key) return;
+    if (!strcmp(key, LV_SYMBOL_OK) || !strcmp(key, LV_SYMBOL_CLOSE)) lv_indev_wait_release(lv_indev_get_act());   // trifft sonst die Taste darunter
     if (!strcmp(key, "ABC")) lv_btnmatrix_set_map(kb, KB_UPPER);
     else if (!strcmp(key, "abc")) lv_btnmatrix_set_map(kb, KB_LOWER);
     else if (!strcmp(key, "1#")) lv_btnmatrix_set_map(kb, KB_SIGNS);
@@ -242,27 +244,33 @@ static Chat *findChatById(uint32_t id)
     for (Chat &c : state.chats) if (c.id == id) return &c;
     return nullptr;
 }
+static bool phoneReady()
+{
+    if (!bleConnected()) uiAlert("Nicht möglich", "Kein Handy verbunden.");
+    else if (!state.phoneApp) uiAlert("App fehlt", "Am Handy die SmartWatch-App öffnen und die Uhr dort verbinden. Mit Gadgetbridge geht das nicht.");
+    else return true;
+    return false;
+}
 static void sendReply(const String &text)
 {
     if (!text.length()) return;
-    if (!bleConnected()) { uiAlert("Nicht gesendet", "Kein Handy verbunden."); return; }
     if (openChat) {
-        Chat *c = findChat(openChat);
-        if (!c) return;
-        openId = chatTakeWay(*c);
-        if (!openId) { showChat(openChat); return; }             // Sendeweg inzwischen verfallen
-        chatAppend(*c, text, true);
+        if (!phoneReady()) return;
+        chatSend(openChat, text);
+        uiMessagesChanged();
+        showChat(openChat);
+        return;
     }
+    if (!bleConnected()) { uiAlert("Nicht gesendet", "Kein Handy verbunden."); return; }
     bleSend("{\"t\":\"notify\",\"n\":\"REPLY\",\"id\":" + String(openId) + ",\"msg\":" + jsonQuote(text) + "}");
-    if (openChat) showChat(openChat);
-    else uiAlert("An Handy übergeben", text);
+    uiAlert("An Handy übergeben", text);
 }
 static void onQuickReply(lv_event_t *e) { sendReply((const char *)lv_event_get_user_data(e)); }
-static void onTypeReply(lv_event_t *) { askText("Antwort", sendReply); }
+static void onTypeReply(lv_event_t *) { askText(openChat ? "Nachricht" : "Antwort", sendReply); }
 static void onSpeakReply(lv_event_t *);
 static void onReplyMenu(lv_event_t *)
 {
-    lv_obj_t *o = openOverlay("Antworten");
+    lv_obj_t *o = openOverlay(openChat ? "Schreiben" : "Antworten");
     button(o, "Sprechen", onSpeakReply, nullptr, 320, 0x1E7F3C);
     for (const char *r : REPLIES) button(o, r, onQuickReply, (void *)r, 320);
     button(o, LV_SYMBOL_KEYBOARD " Eigener Text", onTypeReply, nullptr, 320, 0x1F5FAF);
@@ -335,13 +343,14 @@ static void showChat(uint32_t uid)
         struct tm tmv;
         localtime_r(&m.at, &tmv);
         strftime(when, sizeof(when), "%H:%M", &tmv);
-        label(b, (String(when) + (m.mine ? " an Handy übergeben" : "")).c_str(), &font_de_20, 0xAAAAAA);
+        lv_obj_t *note = label(b, (String(when) + (m.note.length() ? "  " + m.note : String())).c_str(), &font_de_20, 0xCCCCCC);
+        lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(note, 272);
         last = line;
     }
-    int ways = chatWays(*c);
-    if (!ways) last = wrapped(list, ("Schreiben geht, sobald von " + c->name + " wieder eine Nachricht kommt.").c_str(), &font_de_20, 0x999999);
+    if (!last) wrapped(list, "Noch keine Nachrichten auf der Uhr.", &font_de_20, 0x999999);
     lv_obj_t *r = row(o);
-    if (ways) button(r, "Antworten", onReplyMenu, nullptr, 150, 0x1F5FAF);
+    button(r, "Schreiben", onReplyMenu, nullptr, 150, 0x1F5FAF);
     button(r, "Zurück", onClose, nullptr, 150);
     lv_obj_update_layout(o);
     if (last) lv_obj_scroll_to_view(last, LV_ANIM_OFF);
@@ -373,7 +382,37 @@ static void onOthers(lv_event_t *)                               // Mitteilungen
         if (!m.chat) entry(o, m.src + ": " + m.title, m.body, m.unread, ACCENTS[settings.accent], onOpenMessage, m.id);
     button(o, "Zurück", onClose, nullptr, 320);
 }
-void uiMessagesChanged()                                         // Liste: andere Apps, dann alle Kontakte
+// ---------- Alle Kontakte: erst der Buchstabe, dann der Name ----------
+static void onLetters(lv_event_t *);
+static void onLetter(lv_event_t *e)
+{
+    char letter = (char)(intptr_t)lv_event_get_user_data(e);
+    char title[2] = { letter, 0 };
+    std::vector<const Chat *> found;
+    for (const Chat &c : state.chats) if (nameLetter(c.name) == letter) found.push_back(&c);
+    std::sort(found.begin(), found.end(), [](const Chat *a, const Chat *b) { return strcasecmp(a->name.c_str(), b->name.c_str()) < 0; });
+    lv_obj_t *o = openOverlay(title);
+    for (const Chat *c : found) entry(o, c->name, APP_NAMES[c->app], c->unread, APP_COLORS[c->app], onChatOpen, c->uid);
+    button(o, "Zurück", onLetters, nullptr, 320);
+}
+static void onLetters(lv_event_t *)
+{
+    bool used[128] = {};
+    for (const Chat &c : state.chats) used[(int)nameLetter(c.name)] = true;
+    lv_obj_t *o = openOverlay("Alle Kontakte");
+    lv_obj_t *grid = lv_obj_create(o);
+    lv_obj_remove_style_all(grid);
+    lv_obj_set_size(grid, 350, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_gap(grid, 10, 0);
+    for (const char *l = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#"; *l; l++) {
+        char text[2] = { *l, 0 };
+        if (used[(int)*l]) button(grid, text, onLetter, (void *)(intptr_t)*l, 60);
+    }
+    button(o, "Zurück", onClose, nullptr, 320);
+}
+void uiMessagesChanged()                                         // Liste: andere Apps, alle Kontakte (A bis Z), zuletzt aktive
 {
     lv_coord_t scroll = lv_obj_get_scroll_y(msgList);
     lv_obj_clean(msgList);
@@ -386,14 +425,19 @@ void uiMessagesChanged()                                         // Liste: ander
         unread = unread || m.unread;
     }
     if (others) entry(msgList, "Mitteilungen (" + String(others) + ")", last, unread, ACCENTS[settings.accent], onOthers, 0);
-    for (const Chat &c : state.chats)
+    if (!state.chats.empty()) button(msgList, "Alle Kontakte", onLetters, nullptr, 350, 0x1F5FAF);
+    size_t shown = 0;
+    for (const Chat &c : state.chats) {
+        if (c.lines.empty() && ++shown > 40) break;               // der Rest steht unter "Alle Kontakte"
         entry(msgList, c.name, c.lines.empty() ? String(APP_NAMES[c.app]) : (c.lines.back().mine ? "Du: " : "") + c.lines.back().text,
               c.unread, APP_COLORS[c.app], onChatOpen, c.uid);
+    }
     if (state.chats.empty())
-        wrapped(msgList, "Noch keine Kontakte. Wer dir über WhatsApp oder Signal schreibt, erscheint hier und bleibt gespeichert.", &font_de_20, 0x888888);
+        wrapped(msgList, "Noch keine Kontakte. Sie kommen von der SmartWatch-App am Handy, sobald sie verbunden ist.", &font_de_20, 0x888888);
     lv_obj_update_layout(msgList);
     lv_obj_scroll_to_y(msgList, scroll, LV_ANIM_OFF);
 }
+void uiChatChanged(uint32_t uid) { if (overlay && overlay == chatOverlay && openChat == uid) showChat(uid); }
 void uiNewMessage()
 {
     vibrate(VIB_MESSAGE);
@@ -478,9 +522,20 @@ void uiNavChanged()
 {
     bool active = state.navText.length() || state.navDistance.length() || state.navAction.length();
     for (lv_obj_t *o : { navArrow, navHead }) {
-        if (active) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+        if (active && !state.hasNavIcon) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     }
+    static lv_img_dsc_t icon = {};
+    icon.header.cf = LV_IMG_CF_ALPHA_1BIT;
+    icon.header.w = icon.header.h = NAV_ICON;
+    icon.data_size = sizeof(state.navIcon);
+    icon.data = state.navIcon;
+    if (active && state.hasNavIcon) {
+        lv_img_cache_invalidate_src(&icon);
+        lv_img_set_src(navIcon, &icon);
+        lv_obj_invalidate(navIcon);
+        lv_obj_clear_flag(navIcon, LV_OBJ_FLAG_HIDDEN);
+    } else lv_obj_add_flag(navIcon, LV_OBJ_FLAG_HIDDEN);
     if (active) drawArrow(state.navAction);
     lv_label_set_text(navDist, active ? state.navDistance.c_str() : "Navigation");
     lv_label_set_text(navText, active ? state.navText.c_str() : "Route in Google Maps am Handy starten.");
@@ -644,15 +699,10 @@ static void showAi(const char *question, const char *answer, uint32_t color = 0x
     lv_obj_set_style_text_color(aiAnswer, lv_color_hex(color), 0);
     lv_obj_scroll_to_y(aiList, 0, LV_ANIM_OFF);
 }
-static const char *AI_HELP = "Frag etwas: sprechen oder tippen.\n\nDie Uhr braucht dafür WLAN. Fragen und Aufnahmen gehen an Google.";
+static const char *AI_HELP = "Frag etwas: sprechen oder tippen.\n\nDie Frage geht an die Gemini-App am Handy. Das Handy muss dafür entsperrt sein.";
 static bool aiReady()
 {
-    if (wifiOff()) return false;
-    if (!aiHasKey()) {
-        uiAlert("Schlüssel fehlt", "1. Am Handy auf aistudio.google.com einen API-Schlüssel erstellen und kopieren\n"
-                                   "2. Uhr: Mehr, Dateien über WLAN oder Hotspot\n3. Adresse am Handy öffnen und den Schlüssel bei Gemini einfügen");
-        return false;
-    }
+    if (!phoneReady()) return false;
     if (aiPhase() != AI_IDLE) { uiAlert("Bitte warten", "Die letzte Anfrage läuft noch."); return false; }
     return true;
 }
@@ -661,7 +711,7 @@ static void openRecorder(AiKind kind)
 {
     if (!aiReady()) return;
     if (!aiStartVoice(kind)) { uiAlert("Fehler", "Aufnahme nicht möglich."); return; }
-    lv_obj_t *o = openOverlay(kind == AI_ASK ? "Frage sprechen" : "Antwort sprechen");
+    lv_obj_t *o = openOverlay(kind == AI_ASK ? "Frage sprechen" : "Nachricht sprechen");
     recOverlay = overlay;
     overlayLocked = true;
     recTime = wrapped(o, "Jetzt sprechen", &font_de_28, CYAN);
@@ -678,7 +728,7 @@ static void onSpeakAsk(lv_event_t *) { openRecorder(AI_ASK); }
 static void askTyped(const String &question)
 {
     if (!question.length()) return;
-    if (aiStartText(question)) showAi(question.c_str(), "Gemini denkt nach...", 0x999999);
+    if (aiStartText(question)) showAi(question.c_str(), "Frage geht ans Handy...", 0x999999);
     else uiAlert("Bitte warten", "Die letzte Anfrage läuft noch.");
 }
 static void onTypeAsk(lv_event_t *) { if (aiReady()) askText("Frage", askTyped); }
@@ -689,7 +739,16 @@ static void onAiNew(lv_event_t *)
     showAi("", AI_HELP, 0x999999);
 }
 static void onSpokenSend(lv_event_t *) { sendReply(spoken); }
-static void onSpokenEdit(lv_event_t *) { askText("Antwort", sendReply, spoken.c_str()); }
+static void onSpokenEdit(lv_event_t *) { askText("Nachricht", sendReply, spoken.c_str()); }
+void uiAiNote(AiKind kind, const String &question, const String &text)      // Zwischenstand vom Handy
+{
+    bool open = recOverlay && overlay == recOverlay;
+    if (kind == AI_ASK && question.length()) {                        // Frage verstanden: weiter auf der Gemini-Seite
+        if (open) { recOverlay = nullptr; closeOverlay(); }
+        showAi(question.c_str(), text.c_str(), 0x999999);
+    } else if (open) setText(recTime, text.c_str());
+    else if (kind == AI_ASK) lv_label_set_text(aiAnswer, text.c_str());
+}
 void uiAiDone(AiKind kind, bool ok, const String &question, const String &text)
 {
     bool open = recOverlay && overlay == recOverlay;
@@ -730,12 +789,23 @@ static void updateRecorder()                      // aus tick()
 static void onUpdateMode(lv_event_t *)
 {
     lv_obj_t *o = openOverlay("Update-Modus");
-    wrapped(o, "1. In Gadgetbridge die Uhr trennen\n2. Am PC tools/update.html in Chrome öffnen\n3. Firmware-Datei wählen und senden");
+    wrapped(o, "In der SmartWatch-App am Handy unter Update die Version wählen und installieren.\n\nWährenddessen die Uhr beim Handy lassen.");
     otaLabel = wrapped(o, "Bereit", &font_de_28, CYAN);
     button(o, "Beenden", onClose, nullptr, 320, 0x6B1F1F);
     otaOverlay = overlay;
     overlayLocked = true;
     otaEnable(true);
+}
+
+void uiUpdateOffer(const String &version)         // das Handy möchte ein Update schicken: erst hier bestätigen
+{
+    if (otaOverlay || overlayLocked) return;
+    lv_obj_t *o = openOverlay("Update");
+    wrapped(o, ("Firmware " + version + " vom Handy installieren?").c_str(), &font_de_28);
+    button(o, "Installieren", onUpdateMode, nullptr, 320, 0x1E7F3C);
+    button(o, "Nein", onClose, nullptr, 320, 0x6B1F1F);
+    vibrate(VIB_SHORT);
+    uiWake();
 }
 
 // ---------- Zifferblatt: Sportuhr mit Digitalfenstern, Zeiger darüber ----------
@@ -887,7 +957,7 @@ static void updateClock()
     for (int i = 0; i < 5; i++) setLine(hands[i], handPts[i], ends[i], 2);
 }
 
-// ---------- Tacho (GPS des Handys über Gadgetbridge) ----------
+// ---------- Tacho (GPS des Handys) ----------
 static void onMaxReset(lv_event_t *) { speedMax = 0; }
 static void gpsPower(bool on)
 {
@@ -1174,7 +1244,7 @@ static void tick(lv_timer_t *)
         overlayLocked = true;
     }
     if (sleepAt && millis() - sleepAt > 2500 && digitalRead(0)) sleepWanted = true;    // erst nach dem Loslassen
-    if (!screenOn && !filesActive() && aiPhase() == AI_IDLE) netEnable(false);   // laufende Anfrage noch beenden
+    if (!screenOn && !filesActive()) netEnable(false);
     if (screenOn && time(nullptr) != lastSecond) {
         lastSecond = time(nullptr);
         updateClock();
@@ -1259,6 +1329,10 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_obj_set_pos(mapDot, MAP_W / 2 - 13, MAP_Y + MAP_H / 2 - 13);
     navArrow = line(p, nullptr, 13, 0xFFFFFF);
     navHead = line(p, nullptr, 13, 0xFFFFFF);
+    navIcon = lv_img_create(p);                             // Pfeil aus Google Maps
+    lv_obj_set_pos(navIcon, 42, 56);
+    lv_obj_set_style_img_recolor(navIcon, lv_color_white(), 0);
+    lv_obj_set_style_img_recolor_opa(navIcon, LV_OPA_COVER, 0);
     navDist = label(p, "", &font_de_28, 0xFF9A3C);
     lv_obj_set_pos(navDist, 128, 34);
     navText = label(p, "");
@@ -1325,7 +1399,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     button(p, LV_SYMBOL_SD_CARD " Dateien über Hotspot", onFiles, (void *)1, 340);
     button(p, LV_SYMBOL_CALL " Handy klingeln lassen", onFindPhone, (void *)1, 340);
     button(p, "Klingeln stoppen", onFindPhone, nullptr, 340);
-    button(p, LV_SYMBOL_DOWNLOAD " Update über Bluetooth", onUpdateMode, nullptr, 340);
+    button(p, LV_SYMBOL_DOWNLOAD " Update vom Handy", onUpdateMode, nullptr, 340);
 
     p = page(tiles[T_SETTINGS], "Einstellungen");
     settingsList = lv_obj_create(p);

@@ -1,6 +1,7 @@
-// Liest die Zeilen von Gadgetbridge: "setTime(...)" und "GB({...})".
+// Liest die Zeilen vom Handy (Format wie Gadgetbridge für Bangle.js, erweitert): "setTime(...)" und "GB({...})".
 #include <sys/time.h>
 #include <mbedtls/base64.h>
+#include <algorithm>
 #include <string>
 #include "app.h"
 
@@ -28,7 +29,7 @@ struct Reader {
         while (digits-- && i < s.size()) { char c = s[i++]; v = v * 16 + (isdigit((uint8_t)c) ? c - '0' : (tolower(c) - 'a' + 10)); }
         return v;
     }
-    String quoted() {                             // Gadgetbridge sendet Latin-1
+    String quoted() {                             // Zeichen über 126 kommen als \\uXXXX
         String out; i++;
         while (i < s.size() && s[i] != '"') {
             uint8_t c = s[i++];
@@ -120,48 +121,75 @@ static int chatApp(const String &src)
     return APP_NONE;
 }
 time_t chatTime = 0;
-void chatAppend(Chat &c, const String &text, bool mine)
+static void chatAppend(Chat &c, const String &text, bool mine, uint32_t id = 0, const String &note = "")
 {
-    c.lines.push_back({ text, mine, chatTime ? chatTime : time(nullptr) });
+    c.lines.push_back({ text, mine, chatTime ? chatTime : time(nullptr), id, note });
     if (c.lines.size() > 30) c.lines.erase(c.lines.begin());
 }
-// Gadgetbridge merkt sich die Antwortwege der letzten 16 Mitteilungen und dabei höchstens 32 Aktionen (alle Apps
-// zusammen); ältere gehen verloren, ohne dass die Uhr es erfährt. Deshalb hier mitzählen, eher zu vorsichtig.
-static uint32_t actionsSeen = 0;
-static void countActions(bool reply) { actionsSeen += reply ? 3 : 2; }
-int chatWays(Chat &c)
-{
-    while (!c.ways.empty() && actionsSeen - c.ways.front().at > 32) c.ways.erase(c.ways.begin());
-    return c.ways.size();
-}
-uint32_t chatTakeWay(Chat &c)
-{
-    if (!chatWays(c)) return 0;
-    uint32_t id = c.ways.back().id;
-    c.ways.pop_back();
-    return id;
-}
 static uint32_t nextUid = 1;
-void chatAdd(int app, const String &name)
+uint32_t newId()
 {
-    for (const Chat &c : state.chats) if (c.app == app && c.name == name) return;
-    if (state.chats.size() < MAX_CONTACTS) state.chats.push_back({ nextUid++, app, name, 0, {}, true, 0, {} });
+    static uint32_t next = esp_random() & 0x3FFFFFFF;    // nach einem Neustart nicht wieder dieselben
+    return ++next;
+}
+void chatAdd(int app, const String &name, bool book)
+{
+    for (Chat &c : state.chats) if (c.app == app && c.name == name) { c.book = c.book || book; return; }
+    if (state.chats.size() < MAX_CONTACTS) state.chats.push_back({ nextUid++, app, name, 0, !book, book, 0, {} });
+}
+static String sortKey(const String &name)         // Ä wie A, ohne Gross und Klein
+{
+    static const char *const FROM[] = { "Ä", "ä", "À", "à", "Á", "á", "Â", "â", "Ö", "ö", "Ó", "ó", "Ü", "ü", "É", "é", "È", "è", "Ê", "ê", "Ç", "ç", "Š", "š", "Ž", "ž" };
+    static const char TO[] = "aaaaaaaaoooouueeeeeeccsszz";
+    String k = name;
+    for (int i = 0; i < (int)(sizeof(FROM) / sizeof(*FROM)); i++) { char t[2] = { TO[i], 0 }; k.replace(FROM[i], t); }
+    k.toLowerCase();
+    return k;
+}
+char nameLetter(const String &name)
+{
+    char c = toupper((uint8_t)sortKey(name)[0]);
+    return c >= 'A' && c <= 'Z' ? c : '#';
+}
+void chatSort()
+{
+    std::vector<std::pair<String, Chat>> rest;
+    size_t keep = 0;
+    for (size_t i = 0; i < state.chats.size(); i++) {
+        Chat &c = state.chats[i];
+        if (c.lines.empty()) rest.push_back({ sortKey(c.name), c });
+        else if (i != keep++) state.chats[keep - 1] = c;
+    }
+    std::stable_sort(rest.begin(), rest.end(), [](const std::pair<String, Chat> &a, const std::pair<String, Chat> &b) {
+        return strcmp(a.first.c_str(), b.first.c_str()) < 0; });
+    state.chats.resize(keep);
+    for (auto &r : rest) state.chats.push_back(r.second);
+}
+void chatSend(uint32_t uid, const String &text)
+{
+    static const char *const APPS[APP_COUNT] = { "whatsapp", "signal" };
+    for (size_t i = 0; i < state.chats.size(); i++) {
+        if (state.chats[i].uid != uid) continue;
+        Chat c = state.chats[i];
+        uint32_t id = newId();
+        chatAppend(c, text, true, id, "wird gesendet...");
+        bleSend("{\"t\":\"send\",\"id\":" + String(id) + ",\"app\":\"" + APPS[c.app] + "\",\"name\":" + jsonQuote(c.name) + ",\"msg\":" + jsonQuote(text) + "}");
+        state.chats.erase(state.chats.begin() + i);
+        state.chats.insert(state.chats.begin(), c);
+        return;
+    }
+}
+static void chatNote(uint32_t id, const String &note)
+{
+    for (Chat &c : state.chats) for (ChatLine &l : c.lines) if (l.id == id && l.mine) { l.note = note; uiChatChanged(c.uid); return; }
 }
 // Liefert false, wenn das Handy nur dieselbe Mitteilung noch einmal geschickt hat
 static bool chatReceive(int app, uint32_t id, String name, String text, bool canReply)
 {
-    int p = name.indexOf(" (");                               // "Gruppe (3 Nachrichten): Anna"
-    if (p > 0 && isdigit((uint8_t)name[p + 2])) {
-        int end = name.indexOf(')', p);
-        if (end > 0) name.remove(p, end - p + 1);
-    }
-    p = name.lastIndexOf(": ");                               // Gruppe: Absender
-    if (p > 0) { text = name.substring(p + 2) + ": " + text; name = name.substring(0, p); }
-
     name.replace('\n', ' ');
     name.trim();
 
-    Chat c = { 0, app, name, id, {}, false, 0, {} };
+    Chat c = { 0, app, name, id, false, false, 0, {} };
     for (size_t i = 0; i < state.chats.size(); i++)
         if (state.chats[i].app == app && state.chats[i].name == name) {
             c = state.chats[i];
@@ -171,11 +199,7 @@ static bool chatReceive(int app, uint32_t id, String name, String text, bool can
     if (!c.uid) c.uid = nextUid++;
     bool repeated = !c.lines.empty() && c.lines.back().text == text && (c.id == id || c.lines.back().mine);
     c.id = id;
-    if (canReply) {
-        for (size_t i = 0; i < c.ways.size(); i++) if (c.ways[i].id == id) { c.ways.erase(c.ways.begin() + i); break; }
-        c.ways.push_back({ id, actionsSeen });
-        if (!c.saved) c.saved = contactSave(app, name);        // nur echte Chats, keine Hinweise wie "Backup läuft"
-    }
+    if (canReply && !c.saved) c.saved = contactSave(app, name);        // nur echte Chats, keine Hinweise wie "Backup läuft"
     if (!repeated) { chatAppend(c, text, false); c.unread++; }
     state.chats.insert(state.chats.begin(), c);
     if (state.chats.size() > 20) state.chats[20].lines.clear();     // Verlauf nur für die letzten 20
@@ -208,12 +232,13 @@ void gbHandleLine(const std::string &line)
     Fields f = parseObject(line, g + 3);
     String type = f["t"];
     uint32_t id = strtoul(f["id"].c_str(), nullptr, 10);
+    if (type == "vack") { aiAck(id, strtoul(f["o"].c_str(), nullptr, 10)); return; }
+    if (type == "contact") { contactsReceive(f["a"].toInt(), f["n"]); return; }
     state.lastType = type;
     state.lastAt = millis();
     Serial.printf("GB: %s\n", type.c_str());
 
     if (type == "notify") {
-        countActions(f["reply"] == "true");
         if (isMaps(f)) {
             state.navText = f["title"]; state.navDistance = f["body"];
             state.navEta = ""; state.navAction = "";
@@ -239,9 +264,14 @@ void gbHandleLine(const std::string &line)
     } else if (type == "call") {
         uiCall(f["cmd"], f["name"].length() ? f["name"] : f["number"]);
     } else if (type == "nav") {
-        Serial.println(line.c_str());
         state.navText = f["instr"]; state.navDistance = f["distance"];
         state.navEta = f["eta"]; state.navAction = f["action"];
+        if (f.count("icon")) {
+            size_t len = 0;
+            const String &i = f["icon"];
+            state.hasNavIcon = i.length() && mbedtls_base64_decode(state.navIcon, sizeof(state.navIcon), &len, (const uint8_t *)i.c_str(), i.length()) == 0 &&
+                               len == sizeof(state.navIcon);
+        }
         uiNavChanged();
     } else if (type == "musicinfo") {
         state.artist = f["artist"]; state.track = f["track"];
@@ -270,6 +300,18 @@ void gbHandleLine(const std::string &line)
         }
     } else if (type == "is_gps_active") {
         bleSend(String("{\"t\":\"gps_power\",\"status\":") + (state.gpsWanted ? "true" : "false") + "}");
+    } else if (type == "hello") {
+        state.phoneApp = true;
+        stepsReport();
+        contactsCheck(f["contacts"]);
+    } else if (type == "contactsEnd") {
+        contactsFinish(f["r"], f["n"].toInt());
+    } else if (type == "sent") {
+        chatNote(id, f["msg"]);
+    } else if (type == "ai") {
+        aiResult(id, f["s"], f["q"], f["a"]);
+    } else if (type == "update") {
+        uiUpdateOffer(f["v"]);
     } else if (type == "find") {
         if (f["n"] == "true") { uiAlert("Hier bin ich!", "Das Handy sucht die Uhr."); vibrate(VIB_ALARM); }
         else vibrate(VIB_STOP);

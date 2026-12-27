@@ -1,4 +1,4 @@
-// Nordic-UART-Dienst, wie ihn Gadgetbridge für Bangle.js erwartet.
+// Verbindung zur Handy-App: Textzeilen über den Nordic-UART-Dienst, Ton über ein eigenes Merkmal.
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLE2902.h>
@@ -12,8 +12,10 @@ static const char *UUID_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *UUID_RX      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *UUID_TX      = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
+static const char *UUID_VOICE   = "7a1e0004-5b0e-4c2a-9c3f-2f6b1d9e4a10";
+
 static BLEServer *server = nullptr;
-static BLECharacteristic *tx = nullptr;
+static BLECharacteristic *tx = nullptr, *voice = nullptr;
 static StreamBufferHandle_t rxStream;
 static SemaphoreHandle_t txLock;
 static std::deque<std::string> txQueue;
@@ -34,7 +36,7 @@ class RxEvents : public BLECharacteristicCallbacks {
     }
 };
 
-bool uiTest = false;
+bool uiTest = false, bleShortVisit = false;
 bool bleConnected() { return connected || uiTest; }
 
 void bleSend(const String &json)
@@ -65,12 +67,31 @@ void bleBegin()
     BLECharacteristic *rx = service->createCharacteristic(
         UUID_RX, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
     rx->setCallbacks(new RxEvents());
+    voice = service->createCharacteristic(UUID_VOICE, BLECharacteristic::PROPERTY_NOTIFY);
+#if defined(CONFIG_BLUEDROID_ENABLED)
+    voice->addDescriptor(new BLE2902());
+#endif
     service->start();
     otaBegin(server);
     BLEAdvertising *adv = BLEDevice::getAdvertising();
     adv->addServiceUUID(UUID_SERVICE);
     adv->setScanResponse(true);
     BLEDevice::startAdvertising();
+}
+
+uint32_t bleVoiceChunk()
+{
+    int mtu = connected ? server->getPeerMTU(server->getConnId()) : 23;
+    return constrain(mtu - 3 - 4, 16, 240);
+}
+void bleSendVoice(uint32_t offset, const uint8_t *data, size_t length)    // Paket: Position (4 Bytes), Daten
+{
+    uint8_t packet[244];
+    memcpy(packet, &offset, 4);
+    memcpy(packet + 4, data, length);
+    if (!connected) return;
+    voice->setValue(packet, length + 4);
+    voice->notify();
 }
 
 void bleStop()
@@ -100,7 +121,9 @@ void blePoll(void (*handler)(const std::string &))
     if (greet) {
         greet = false;
         delay(200);
-        bleSend("{\"t\":\"ver\",\"fw\":\"2v20\",\"hw\":\"SMARTWATCH\"}");
+        state.phoneApp = false;                   // bis sich die App meldet
+        bleSend(String("{\"t\":\"ver\",\"fw\":\"2v20\",\"hw\":\"SMARTWATCH\",\"app\":\"") + FW_VERSION + "\"" +
+                (bleShortVisit ? ",\"sleep\":true}" : "}"));
         if (state.battery >= 0) bleSend("{\"t\":\"status\",\"bat\":" + String(state.battery) + "}");
     }
     std::string out;

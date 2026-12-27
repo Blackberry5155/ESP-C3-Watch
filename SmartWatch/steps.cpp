@@ -71,6 +71,12 @@ bool stepsBegin()
     return ok;
 }
 
+void stepsReport()                                // Tag und Gesamtzahl, darum darf auch einmal eine Meldung fehlen
+{
+    if (!imu || !saved.day || !bleConnected()) return;
+    bleSend("{\"t\":\"steps\",\"d\":" + String(saved.day) + ",\"n\":" + String(saved.steps) + "}");
+    saved.unsent = 0;
+}
 static void save() { prefs.putBytes("s", &saved, sizeof(saved)); }
 
 void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
@@ -90,7 +96,7 @@ void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
         struct tm tm;
         localtime_r(&now, &tm);
         int day = (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday;
-        if (day != saved.day) { saved.day = day; saved.steps = 0; dirty = true; }
+        if (day != saved.day) { stepsReport(); saved.day = day; saved.steps = 0; dirty = true; }
         if (pending) {
             bool before = saved.steps < STEP_GOAL;
             saved.steps += pending;
@@ -100,15 +106,7 @@ void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
             dirty = true;
             if (before && saved.steps >= STEP_GOAL) uiGoalReached();
         }
-        // Dem Handy alle 10 Minuten die neuen Schritte melden
-        if (saved.unsent && bleConnected() && (!sentAt || millis() - sentAt > 600000)) {
-            char msg[80];
-            snprintf(msg, sizeof(msg), "{\"t\":\"act\",\"ts\":%lld,\"stp\":%d}", (long long)saved.lastStep * 1000, saved.unsent);
-            bleSend(msg);
-            saved.unsent = 0;
-            sentAt = millis();
-            dirty = true;
-        }
+        if (saved.unsent && bleConnected() && (!sentAt || millis() - sentAt > 600000)) { stepsReport(); sentAt = millis(); dirty = true; }
     }
     state.steps = saved.steps + pending;
     if (dirty && millis() - savedAt > 300000) { save(); savedAt = millis(); dirty = false; }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagIncludeNotImportantViews"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/screen_control"
+    android:notificationTimeout="1000"
+    android:packageNames="com.whatsapp,org.thoughtcrime.securesms,com.google.android.apps.bard,com.google.android.googlequicksearchbox"
+    android:summary="@string/app_name" />
