@@ -61,33 +61,34 @@ class SettingsPage(
 )
 
 @Composable
-fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: Int = 0) {
+fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: SettingsPage, start: Int = 0) {
     var tab by rememberSaveable { mutableIntStateOf(start) }
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                listOf("Uhr" to R.drawable.ic_watch, "Update" to R.drawable.ic_download, "Einstellungen" to R.drawable.ic_settings).forEachIndexed { i, (name, icon) ->
+                listOf("Uhr" to R.drawable.ic_watch, "Anpassen" to R.drawable.ic_brush, "Update" to R.drawable.ic_download, "Einstellungen" to R.drawable.ic_settings).forEachIndexed { i, (name, icon) ->
                     NavigationBarItem(tab == i, { tab = i }, { Icon(painterResource(icon), null) }, label = { Text(name) })
                 }
             }
         }
     ) { space ->
         key(tab) {
-            Column(Modifier.padding(space).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when (tab) { 0 -> Watch(watch) { tab = 2 }; 1 -> Update(update); else -> Settings(settings) }
+            if (tab == 1) Customize(look, space) { tab = 2 }              // die Vorschau bleibt beim Scrollen stehen
+            else Column(Modifier.padding(space).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (tab) { 0 -> Watch(watch) { tab = 3 }; 2 -> Update(update); else -> Settings(settings) }
             }
         }
     }
 }
 
-@Composable private fun Card(content: @Composable ColumnScope.() -> Unit) =
+@Composable internal fun Card(content: @Composable ColumnScope.() -> Unit) =
     Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
-@Composable private fun Title(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-@Composable private fun Small(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
-@Composable private fun Big(text: String, enabled: Boolean = true, click: () -> Unit) = Button(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
-@Composable private fun Second(text: String, enabled: Boolean = true, click: () -> Unit) = FilledTonalButton(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
+@Composable internal fun Title(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+@Composable internal fun Small(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
+@Composable internal fun Big(text: String, enabled: Boolean = true, click: () -> Unit) = Button(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
+@Composable internal fun Second(text: String, enabled: Boolean = true, click: () -> Unit) = FilledTonalButton(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
 
 @Composable private fun Watch(p: WatchPage, openSettings: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -332,7 +333,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
         Small("App-Version ${BuildConfig.VERSION_NAME}. Wetter: open-meteo.com")
     }
 }
-@Composable private fun Toggle(name: String, on: Boolean, change: (Boolean) -> Unit) =
+@Composable internal fun Toggle(name: String, on: Boolean, change: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f).padding(end = 12.dp))
         Switch(on, null)

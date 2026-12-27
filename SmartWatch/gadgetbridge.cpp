@@ -308,9 +308,15 @@ void gbHandleLine(const std::string &line)
     } else if (type == "hello") {
         state.phoneApp = true;
         stepsReport();
+        settingsReport();
         contactsCheck(f["contacts"]);
     } else if (type == "contactsEnd") {
         contactsFinish(f["r"], f["n"].toInt());
+    } else if (type == "config") {
+        for (auto &field : f) if (field.first != "t") settingsSet(field.first.c_str(), field.second);
+        uiSettingsChanged();
+    } else if (type == "images") {
+        backgroundKeep(f["keep"]);
     } else if (type == "sent") {
         chatNote(id, f["msg"]);
     } else if (type == "ai") {

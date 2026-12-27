@@ -132,6 +132,7 @@ void loop()
         blePoll();
         netPoll();
         otaPoll();
+        backgroundPoll();
         diagPoll();
         if (sleepWanted) sleepNow(screenPower);
         napPoll();

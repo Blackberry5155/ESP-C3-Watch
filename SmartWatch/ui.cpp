@@ -9,13 +9,11 @@ static const int CX = 205, CY = 251;
 
 static lv_obj_t *tiles[T_COUNT], *lblTopBattery, *newDot;
 static int current = T_CLOCK;
-static lv_obj_t *lblStatus, *lblTime, *lblSec, *lblDate, *lblWeather, *batteryArc, *lblBattery, *lblCount, *hands[5], *lblSteps, *stepsArc;
+static lv_obj_t *stepsBar, *lblStatus, *lblTime, *lblSec, *lblDate, *lblWeather, *batteryArc, *lblBattery, *lblCount, *hands[5], *lblSteps, *stepsArc;
 static lv_point_t handPts[5][2];
 static lv_obj_t *speedValue, *speedUnit, *speedInfo, *settingsList;
 static float speedMax = 0;
 static void (*setBrightness)(int);
-static const uint32_t ACCENTS[ACCENT_COUNT] = { 0x3BD12F, 0xFF7A00, 0x2F9BFF, 0xFF3040 };
-static const char *ACCENT_NAMES[ACCENT_COUNT] = { "Grün", "Orange", "Blau", "Rot" };
 static const uint32_t CYAN = 0x22E6E0;
 static lv_obj_t *titles[T_COUNT], *navArrow, *navHead, *navIcon, *navInfo;
 static lv_obj_t *mapImg, *mapDot, *mapHeading, *mapCredit, *mapZoom[2];
@@ -31,7 +29,12 @@ static lv_timer_t *tickTimer;
 static lv_obj_t *otaLabel = nullptr, *otaOverlay = nullptr;
 static uint32_t swStart, swSum = 0, cdEnd, cdSeconds = 300, cdLeft = 300;
 
-static const char *REPLIES[] = { "Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später" };
+static uint32_t accentColor()                     // Farbe der Ringe auch in den Menüs, dort aber immer lesbar
+{
+    uint32_t c = settings.rings;
+    int light = ((c >> 16) * 3 + (c >> 8 & 255) * 6 + (c & 255)) / 10;
+    return light < 70 ? 0xC8C8CC : c;
+}
 
 static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t bg, uint32_t border, int borderWidth);
 static lv_obj_t *line(lv_obj_t *parent, lv_point_t *pts, int width, uint32_t color);
@@ -40,7 +43,7 @@ static lv_obj_t *line(lv_obj_t *parent, lv_point_t *pts, int width, uint32_t col
 static void updateClock();
 static void setText(lv_obj_t *l, const char *text)     // nur bei Änderung neu zeichnen
 {
-    if (strcmp(lv_label_get_text(l), text)) lv_label_set_text(l, text);
+    if (l && strcmp(lv_label_get_text(l), text)) lv_label_set_text(l, text);
 }
 // Linie nur so gross wie nötig anlegen, sonst zeichnet LVGL fast den ganzen Bildschirm neu
 static void setLine(lv_obj_t *l, lv_point_t *store, const lv_point_t *abs, int n)
@@ -78,7 +81,7 @@ static lv_obj_t *page(lv_obj_t *parent, const char *title)     // senkrecht ange
     lv_obj_set_style_pad_row(parent, 14, 0);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    label(parent, title, &font_de_28, ACCENTS[settings.accent]);
+    label(parent, title, &font_de_28, accentColor());
     return parent;
 }
 static lv_obj_t *row(lv_obj_t *parent)
@@ -272,7 +275,15 @@ static void onReplyMenu(lv_event_t *)
 {
     lv_obj_t *o = openOverlay(openChat ? "Schreiben" : "Antworten");
     button(o, "Sprechen", onSpeakReply, nullptr, 320, 0x1E7F3C);
-    for (const char *r : REPLIES) button(o, r, onQuickReply, (void *)r, 320);
+    static std::vector<String> shown;                  // das Handy darf die Liste ändern, während sie offen ist
+    shown = settings.replies;
+    for (String &r : shown) {
+        lv_obj_t *l = lv_obj_get_child(button(o, r.c_str(), onQuickReply, (void *)r.c_str(), 320), 0);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(l, 280, 26);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(l);
+    }
     button(o, LV_SYMBOL_KEYBOARD " Eigener Text", onTypeReply, nullptr, 320, 0x1F5FAF);
     button(o, "Abbrechen", onClose, nullptr, 320);
 }
@@ -379,7 +390,7 @@ static void onOthers(lv_event_t *)                               // Mitteilungen
 {
     lv_obj_t *o = openOverlay("Mitteilungen");
     for (const Message &m : state.messages)
-        if (!m.chat) entry(o, m.src + ": " + m.title, m.body, m.unread, ACCENTS[settings.accent], onOpenMessage, m.id);
+        if (!m.chat) entry(o, m.src + ": " + m.title, m.body, m.unread, accentColor(), onOpenMessage, m.id);
     button(o, "Zurück", onClose, nullptr, 320);
 }
 // ---------- Alle Kontakte: erst der Buchstabe, dann der Name ----------
@@ -424,7 +435,7 @@ void uiMessagesChanged()                                         // Liste: ander
         if (!others++) last = m.src + ": " + m.title;
         unread = unread || m.unread;
     }
-    if (others) entry(msgList, "Mitteilungen (" + String(others) + ")", last, unread, ACCENTS[settings.accent], onOthers, 0);
+    if (others) entry(msgList, "Mitteilungen (" + String(others) + ")", last, unread, accentColor(), onOthers, 0);
     if (!state.chats.empty()) button(msgList, "Alle Kontakte", onLetters, nullptr, 350, 0x1F5FAF);
     size_t shown = 0;
     for (const Chat &c : state.chats) {
@@ -459,7 +470,7 @@ void uiShowMessages() { closeOverlay(); showPage(T_MESSAGES); }
 void uiGoalReached()
 {
     vibrate(VIB_ALARM);
-    if (!overlay) uiAlert("Tagesziel erreicht!", "Du bist heute " + String(STEP_GOAL) + " Schritte gegangen.");
+    if (!overlay) uiAlert("Tagesziel erreicht!", "Du bist heute " + String(settings.goal) + " Schritte gegangen.");
 }
 
 // ---------- Anrufe ----------
@@ -593,7 +604,7 @@ void uiMusicChanged()
     lv_label_set_text(musicTrack, state.track.length() ? state.track.c_str() : "Titel erscheint beim nächsten Titelwechsel");
     lv_label_set_text(musicArtist, state.artist.c_str());
 }
-void uiWeatherChanged() { lv_label_set_text(lblWeather, state.weather.c_str()); }
+void uiWeatherChanged() { setText(lblWeather, state.weather.c_str()); }
 static void onMusic(lv_event_t *e)
 {
     const char *n = (const char *)lv_event_get_user_data(e);
@@ -663,7 +674,7 @@ static void onScanPoll(lv_timer_t *t)
     lv_timer_del(t);
     scanTimer = nullptr;
 }
-static void settingsChanged(bool rebuild);
+static void settingsChanged(bool rebuild, bool report = true);
 static bool wifiOff()
 {
     if (settings.saver) {
@@ -726,7 +737,7 @@ static void openRecorder(AiKind kind)
     recBar = lv_bar_create(o);
     lv_obj_set_size(recBar, 300, 24);
     lv_bar_set_range(recBar, 0, 100);
-    lv_obj_set_style_bg_color(recBar, lv_color_hex(ACCENTS[settings.accent]), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(recBar, lv_color_hex(accentColor()), LV_PART_INDICATOR);
     recButton = button(o, "Fertig", onRecDone, nullptr, 320, 0x1E7F3C);
     lv_obj_set_height(recButton, 90);
     button(o, "Abbrechen", onClose, nullptr, 320, 0x6B1F1F);
@@ -862,7 +873,7 @@ static void updatePairing()                       // aus tick()
     bleSetPairing(open);
 }
 
-// ---------- Zifferblatt: Sportuhr mit Digitalfenstern, Zeiger darüber ----------
+// ---------- Zifferblätter ----------
 static lv_obj_t *line(lv_obj_t *parent, lv_point_t *pts, int width, uint32_t color)
 {
     lv_obj_t *l = lv_line_create(parent);
@@ -892,91 +903,167 @@ static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t bg, ui
 }
 static void place(lv_obj_t *o, int dx, int dy) { lv_obj_align(o, LV_ALIGN_CENTER, dx, dy); }
 
-static void buildClock(lv_obj_t *t)
+static uint32_t darker(uint32_t c, int percent)
 {
-    const uint32_t accent = ACCENTS[settings.accent];
-    lv_obj_clean(t);
-    lv_obj_clear_flag(t, LV_OBJ_FLAG_SCROLLABLE);
-
-    // Gehäuse mit runden Ecken wie das Display, Akzent-Schilder oben und unten
-    place(box(t, 402, 494, 96, 0x000000, 0x2A2A2E, 6), 0, 0);
-    lv_obj_t *plate = box(t, 250, 36, 18, 0x141416, accent, 2);
-    place(plate, 0, -222);
-    lblSteps = label(plate, "SMARTWATCH", &font_de_20, accent);
-    lv_obj_center(lblSteps);
-    plate = box(t, 260, 34, 17, 0x141416, accent, 2);
-    place(plate, 0, 222);
-    lblWeather = label(plate, state.weather.c_str(), &font_de_20, accent);
-    lv_label_set_long_mode(lblWeather, LV_LABEL_LONG_DOT);
-    lv_obj_set_size(lblWeather, 236, 24);
-    lv_obj_set_style_text_align(lblWeather, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(lblWeather);
-
-    place(box(t, 372, 372, LV_RADIUS_CIRCLE, 0x0C0C0E, 0x3A3A40, 4), 0, 0);
-    stepsArc = lv_arc_create(t);                                       // Ring um das Zifferblatt: Tagesziel Schritte
-    lv_obj_set_size(stepsArc, 388, 388);
-    lv_arc_set_rotation(stepsArc, 270);
-    lv_arc_set_bg_angles(stepsArc, 0, 360);
-    lv_arc_set_range(stepsArc, 0, 200);
-    lv_arc_set_value(stepsArc, 0);
-    lv_obj_remove_style(stepsArc, nullptr, LV_PART_KNOB);
-    lv_obj_clear_flag(stepsArc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(stepsArc, 7, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(stepsArc, 7, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(stepsArc, lv_color_hex(0x26262A), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(stepsArc, lv_color_hex(CYAN), LV_PART_INDICATOR);
-    place(stepsArc, 0, 0);
+    return ((c >> 16) * percent / 100) << 16 | ((c >> 8 & 255) * percent / 100) << 8 | (c & 255) * percent / 100;
+}
+static lv_obj_t *arc(lv_obj_t *parent, int size, int width, int range)
+{
+    lv_obj_t *a = lv_arc_create(parent);
+    lv_obj_set_size(a, size, size);
+    lv_arc_set_rotation(a, 270);
+    lv_arc_set_bg_angles(a, 0, 360);
+    lv_arc_set_range(a, 0, range);
+    lv_arc_set_value(a, 0);
+    lv_obj_remove_style(a, nullptr, LV_PART_KNOB);
+    lv_obj_clear_flag(a, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(a, width, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(a, width, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(a, lv_color_hex(0x26262A), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(a, lv_color_hex(settings.rings), LV_PART_INDICATOR);
+    return a;
+}
+static lv_obj_t *weatherLabel(lv_obj_t *parent)
+{
+    lv_obj_t *l = label(parent, state.weather.c_str(), &font_de_20, settings.text);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(l, 236, 24);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    return l;
+}
+static void buildHands(lv_obj_t *t, const int (&widths)[5])          // 2 und 3: weisser Kern
+{
+    for (int i = 0; i < 5; i++)
+        if (widths[i] && (i < 4 || (settings.seconds && !settings.saver)))
+            hands[i] = line(t, nullptr, widths[i], i == 2 || i == 3 ? 0xFFFFFF : settings.hands);
+}
+static void buildTicks(lv_obj_t *t, bool minutes, int inner, int width)
+{
     static lv_point_t ticks[60][2];
     for (int i = 0; i < 60; i++) {
         bool hour = i % 5 == 0;
-        if (i == 0 || i == 30) continue;           // dort stehen 12 und 6
-        ticks[i][0] = polar(i / 60.0f, hour ? 160 : 172);
+        if (minutes ? i % 30 == 0 : !hour) continue;                   // mit Minuten stehen dort 12 und 6
+        ticks[i][0] = polar(i / 60.0f, hour ? inner : 172);
         ticks[i][1] = polar(i / 60.0f, 178);
-        line(t, ticks[i], hour ? 7 : 2, hour ? 0xF0F0F0 : 0x66666C);
+        line(t, ticks[i], hour ? width : 2, hour ? 0xF0F0F0 : 0x8A8A90);
     }
+}
+
+// Sportuhr mit Digitalfenstern, Zeiger darüber
+static void buildSport(lv_obj_t *t, bool picture)
+{
+    const uint32_t rings = settings.rings, text = settings.text, inside = darker(text, 17);
+    const lv_opa_t glass = picture ? LV_OPA_60 : LV_OPA_COVER;
+    auto window = [&](int w, int h, int radius, uint32_t bg, uint32_t border, int width, int dx, int dy) {
+        lv_obj_t *o = box(t, w, h, radius, bg, border, width);
+        lv_obj_set_style_bg_opa(o, glass, 0);
+        place(o, dx, dy);
+        return o;
+    };
+    // Gehäuse mit runden Ecken wie das Display, Schilder oben und unten
+    lv_obj_t *shape = window(402, 494, 96, 0x000000, 0x2A2A2E, 6, 0, 0);
+    if (picture) lv_obj_set_style_bg_opa(shape, LV_OPA_TRANSP, 0);
+    if (settings.steps) {
+        lblSteps = label(window(250, 36, 18, 0x141416, rings, 2, 0, -222), "SMARTWATCH", &font_de_20, text);
+        lv_obj_center(lblSteps);
+    }
+    if (settings.weather) lv_obj_center(lblWeather = weatherLabel(window(260, 34, 17, 0x141416, rings, 2, 0, 222)));
+    shape = window(372, 372, LV_RADIUS_CIRCLE, 0x0C0C0E, 0x3A3A40, 4, 0, 0);
+    if (picture) lv_obj_set_style_bg_opa(shape, LV_OPA_TRANSP, 0);
+    if (settings.steps) place(stepsArc = arc(t, 388, 7, 200), 0, 0);   // Ring um das Zifferblatt: Tagesziel Schritte
+    buildTicks(t, true, 160, 7);
     place(label(t, "12", &font_de_28), 0, -158);
     place(label(t, "6", &font_de_28), 0, 158);
 
-    lv_obj_t *win = box(t, 170, 46, 12, 0x04282A, 0x3A3A40, 2);      // Datum
-    place(win, 0, -98);
-    lblDate = label(win, "", &font_de_28, CYAN);
-    lv_obj_center(lblDate);
+    if (settings.date) {
+        lblDate = label(window(170, 46, 12, inside, 0x3A3A40, 2, 0, -98), "", &font_de_28, text);
+        lv_obj_center(lblDate);
+    }
     lblStatus = label(t, "", &font_de_20, 0xE0E0E0);
     place(lblStatus, 0, -50);
-
-    batteryArc = lv_arc_create(t);                                     // links: Akku
-    lv_obj_set_size(batteryArc, 88, 88);
-    lv_arc_set_rotation(batteryArc, 270);
-    lv_arc_set_bg_angles(batteryArc, 0, 360);
-    lv_obj_remove_style(batteryArc, nullptr, LV_PART_KNOB);
-    lv_obj_clear_flag(batteryArc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(batteryArc, 8, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(batteryArc, 8, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(batteryArc, lv_color_hex(0x26262A), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(batteryArc, lv_color_hex(accent), LV_PART_INDICATOR);
-    place(batteryArc, -104, 0);
-    lblBattery = label(t, "", &font_de_20, CYAN);
-    place(lblBattery, -104, 0);
-
-    lv_obj_t *gauge = box(t, 88, 88, LV_RADIUS_CIRCLE, 0x04282A, accent, 4);   // rechts: Nachrichten
-    place(gauge, 104, 0);
-    lblCount = label(gauge, "", &font_de_28, CYAN);
-    place(lblCount, 0, -8);
-    place(label(gauge, LV_SYMBOL_ENVELOPE, &font_de_20, 0xAAAAAA), 0, 22);
-
-    win = box(t, 250, 70, 14, 0x04282A, 0x3A3A40, 2);                  // Digitalzeit
-    place(win, 0, 90);
-    lblTime = label(win, "--:--", &font_digits_56, CYAN);
-    place(lblTime, -22, 0);
-    lblSec = label(win, "", &font_de_28, CYAN);
-    place(lblSec, 96, 8);
-    if (!settings.digital) lv_obj_add_flag(win, LV_OBJ_FLAG_HIDDEN);
-
-    // Zeiger: Akzentfarbe mit weissem Kern
-    static const int WIDTHS[5] = { 14, 11, 4, 3, 3 };
-    for (int i = 0; i < 5; i++) hands[i] = line(t, nullptr, WIDTHS[i], (i == 2 || i == 3) ? 0xFFFFFF : accent);
-    if (!settings.seconds || settings.saver) lv_obj_add_flag(hands[4], LV_OBJ_FLAG_HIDDEN);
-    place(box(t, 22, 22, LV_RADIUS_CIRCLE, 0x000000, accent, 6), 0, 0);
+    if (settings.battery) {
+        place(batteryArc = arc(t, 88, 8, 100), -104, 0);
+        lblBattery = label(t, "", &font_de_20, text);
+        place(lblBattery, -104, 0);
+    }
+    if (settings.messages) {
+        lv_obj_t *gauge = window(88, 88, LV_RADIUS_CIRCLE, inside, rings, 4, 104, 0);
+        lblCount = label(gauge, "", &font_de_28, text);
+        place(lblCount, 0, -8);
+        place(label(gauge, LV_SYMBOL_ENVELOPE, &font_de_20, 0xAAAAAA), 0, 22);
+    }
+    if (settings.digital) {
+        lv_obj_t *win = window(250, 70, 14, inside, 0x3A3A40, 2, 0, 90);
+        lblTime = label(win, "--:--", &font_digits_56, text);
+        lblSec = label(win, "", &font_de_28, text);
+        bool side = settings.seconds || !settings.hour24;
+        place(lblTime, side ? -22 : 0, 0);
+        place(lblSec, 96, 8);
+    }
+    buildHands(t, { 14, 11, 4, 3, 3 });
+    place(box(t, 22, 22, LV_RADIUS_CIRCLE, 0x000000, settings.hands, 6), 0, 0);
+}
+static lv_obj_t *countRow(lv_obj_t *t, int dy)                         // Akku und Nachrichten nebeneinander
+{
+    lv_obj_t *r = row(t);
+    lv_obj_set_width(r, 230);
+    place(r, 0, dy);
+    if (settings.battery) lblBattery = label(r, "", &font_de_28, settings.text);
+    if (settings.messages) {
+        lv_obj_t *m = row(r);
+        lv_obj_set_width(m, 84);
+        label(m, LV_SYMBOL_ENVELOPE, &font_de_20, 0xAAAAAA);
+        lblCount = label(m, "", &font_de_28, settings.text);
+    }
+    return r;
+}
+static void buildDigital(lv_obj_t *t)
+{
+    lblStatus = label(t, "", &font_de_20, 0xE0E0E0);
+    place(lblStatus, 0, -200);
+    if (settings.date) place(lblDate = label(t, "", &font_de_28, settings.text), 0, -138);
+    lblTime = label(t, "--:--", &font_digits_110, settings.hands);
+    place(lblTime, 0, -50);
+    lblSec = label(t, "", &font_de_28, settings.text);
+    place(lblSec, 0, 30);
+    if (settings.steps) {
+        lblSteps = label(t, "", &font_de_20, settings.text);
+        place(lblSteps, 0, 78);
+        stepsBar = lv_bar_create(t);
+        lv_obj_set_size(stepsBar, 270, 10);
+        lv_bar_set_range(stepsBar, 0, 200);
+        lv_obj_set_style_bg_color(stepsBar, lv_color_hex(0x3A3A40), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(stepsBar, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(stepsBar, lv_color_hex(settings.rings), LV_PART_INDICATOR);
+        place(stepsBar, 0, 104);
+    }
+    countRow(t, 150);
+    if (settings.weather) place(lblWeather = weatherLabel(t), 0, 200);
+}
+static void buildSimple(lv_obj_t *t)
+{
+    if (settings.steps) place(stepsArc = arc(t, 388, 4, 200), 0, 0);
+    buildTicks(t, false, 164, 4);
+    lblStatus = label(t, "", &font_de_20, 0xE0E0E0);
+    place(lblStatus, 0, -222);
+    if (settings.digital) place(lblTime = label(t, "--:--", &font_de_28, settings.text), 0, -84);
+    if (settings.date) place(lblDate = label(t, "", &font_de_28, settings.text), 0, 70);
+    countRow(t, 112);
+    if (settings.weather) place(lblWeather = weatherLabel(t), 0, 222);
+    buildHands(t, { 9, 7, 0, 0, 2 });
+    place(box(t, 16, 16, LV_RADIUS_CIRCLE, settings.hands, 0, 0), 0, 0);
+}
+static void buildClock(lv_obj_t *t)
+{
+    lv_obj_clean(t);
+    lv_obj_clear_flag(t, LV_OBJ_FLAG_SCROLLABLE);
+    stepsBar = lblStatus = lblTime = lblSec = lblDate = lblWeather = batteryArc = lblBattery = lblCount = lblSteps = stepsArc = nullptr;
+    for (lv_obj_t *&h : hands) h = nullptr;
+    const lv_img_dsc_t *picture = backgroundImage();
+    if (picture) lv_img_set_src(lv_img_create(t), picture);
+    if (settings.face == FACE_DIGITAL) buildDigital(t);
+    else if (settings.face == FACE_SIMPLE) buildSimple(t);
+    else buildSport(t, picture);
 }
 static void updateClock()
 {
@@ -990,25 +1077,28 @@ static void updateClock()
     if (state.charging) status += LV_SYMBOL_CHARGE;
     if (settings.saver) status += "ECO";
     setText(lblStatus, status.c_str());
-    lv_arc_set_value(batteryArc, state.battery < 0 ? 0 : state.battery);
-    if (state.battery >= 0) lv_label_set_text_fmt(lblBattery, "%d%%", state.battery);
-    lv_label_set_text_fmt(lblCount, "%d", (int)state.messages.size());
+    if (batteryArc) lv_arc_set_value(batteryArc, state.battery < 0 ? 0 : state.battery);
+    if (state.battery >= 0) setText(lblBattery, (String(state.battery) + "%").c_str());
+    setText(lblCount, String((int)state.messages.size()).c_str());
     if (state.steps >= 0) {
-        setText(lblSteps, ("Schritte " + String(state.steps) + "/" + String(STEP_GOAL)).c_str());
-        int part = min(200, state.steps / (STEP_GOAL / 200));
-        if (lv_arc_get_value(stepsArc) != part) lv_arc_set_value(stepsArc, part);
+        setText(lblSteps, ("Schritte " + String(state.steps) + "/" + String(settings.goal)).c_str());
+        int part = min((int64_t)200, (int64_t)state.steps * 200 / settings.goal);
+        if (stepsArc && lv_arc_get_value(stepsArc) != part) lv_arc_set_value(stepsArc, part);
+        if (stepsBar && lv_bar_get_value(stepsBar) != part) lv_bar_set_value(stepsBar, part, LV_ANIM_OFF);
     }
-    if (now < 1700000000) { lv_label_set_text(lblDate, "--"); return; }
-    int hour = settings.hour24 ? tm.tm_hour : (tm.tm_hour + 11) % 12 + 1;
-    lv_label_set_text_fmt(lblTime, "%02d:%02d", hour, tm.tm_min);
-    if (settings.hour24) lv_label_set_text_fmt(lblSec, "%02d", tm.tm_sec);
-    else lv_label_set_text(lblSec, tm.tm_hour < 12 ? "AM" : "PM");
-    lv_label_set_text_fmt(lblDate, "%s %02d.%02d", DAYS[tm.tm_wday], tm.tm_mday, tm.tm_mon + 1);
+    if (now < 1700000000) { setText(lblDate, "--"); return; }
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%02d:%02d", settings.hour24 ? tm.tm_hour : (tm.tm_hour + 11) % 12 + 1, tm.tm_min);
+    setText(lblTime, buf);
+    if (!settings.hour24) setText(lblSec, tm.tm_hour < 12 ? "AM" : "PM");
+    else if (settings.seconds) { snprintf(buf, sizeof(buf), "%02d", tm.tm_sec); setText(lblSec, buf); }
+    snprintf(buf, sizeof(buf), "%s %02d.%02d", DAYS[tm.tm_wday], tm.tm_mday, tm.tm_mon + 1);
+    setText(lblDate, buf);
     float h = (tm.tm_hour % 12 + tm.tm_min / 60.0f) / 12, m = (tm.tm_min + tm.tm_sec / 60.0f) / 60;
     const lv_point_t c = { CX, CY };
     const lv_point_t ends[5][2] = { { c, polar(h, 105) }, { c, polar(m, 148) }, { polar(h, 45), polar(h, 98) },
                                     { polar(m, 45), polar(m, 141) }, { c, polar(tm.tm_sec / 60.0f, 165) } };
-    for (int i = 0; i < 5; i++) setLine(hands[i], handPts[i], ends[i], 2);
+    for (int i = 0; i < 5; i++) if (hands[i]) setLine(hands[i], handPts[i], ends[i], 2);
 }
 
 // ---------- Tacho (GPS des Handys) ----------
@@ -1070,18 +1160,24 @@ static void sleepMode(bool sleep)
         applyPower();
     }
 }
-static void settingsChanged(bool rebuild)
+static void settingsChanged(bool rebuild, bool report)
 {
-    applyPower();
+    if (screenOn) applyPower();                   // sonst beim Einschalten, siehe sleepMode()
     bool saved = settingsSave();
     buildClock(tiles[T_CLOCK]);
     updateClock();
     for (int i = 0; i < T_COUNT; i++)
-        if (titles[i]) lv_obj_set_style_text_color(titles[i], lv_color_hex(ACCENTS[settings.accent]), 0);
+        if (titles[i]) lv_obj_set_style_text_color(titles[i], lv_color_hex(accentColor()), 0);
     uiMessagesChanged();
+    if (report) settingsReport();
     if (rebuild) lv_async_call([](void *) { buildSettings(); }, nullptr);   // nicht während des eigenen Ereignisses löschen
     static bool warned = false;
     if (!saved && !warned) { warned = true; uiAlert("Nicht gespeichert", "Keine SD-Karte gefunden. Die Einstellungen gelten nur bis zum Neustart."); }
+}
+void uiSettingsChanged()
+{
+    uiWake();                                     // beim Einstellen am Handy bleibt das Display an
+    settingsChanged(true, false);
 }
 static lv_obj_t *card(const char *title, int h)
 {
@@ -1100,7 +1196,7 @@ static void toggle(const char *title, bool *value)
     lv_obj_t *sw = lv_switch_create(card(title, 62));
     lv_obj_set_size(sw, 76, 40);
     lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -16, 0);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(ACCENTS[settings.accent]), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(accentColor()), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
     if (*value) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, onSwitch, LV_EVENT_VALUE_CHANGED, value);
 }
@@ -1116,7 +1212,7 @@ static void onSlider(lv_event_t *e)
 static void slider(const char *title, SliderInfo *info, int lo, int hi)
 {
     lv_obj_t *c = card(title, 112);
-    info->text = label(c, "", &font_de_20, ACCENTS[settings.accent]);
+    info->text = label(c, "", &font_de_20, accentColor());
     lv_label_set_text_fmt(info->text, "%d %s", *info->value, info->unit);
     lv_obj_align(info->text, LV_ALIGN_TOP_RIGHT, -20, 18);
     lv_obj_t *s = lv_slider_create(c);
@@ -1125,20 +1221,27 @@ static void slider(const char *title, SliderInfo *info, int lo, int hi)
     lv_obj_set_ext_click_area(s, 20);
     lv_slider_set_range(s, lo / info->step, hi / info->step);
     lv_slider_set_value(s, *info->value / info->step, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s, lv_color_hex(ACCENTS[settings.accent]), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s, lv_color_hex(accentColor()), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(s, lv_color_white(), LV_PART_KNOB);
     lv_obj_add_event_cb(s, onSlider, LV_EVENT_VALUE_CHANGED, info);
     lv_obj_add_event_cb(s, onSlider, LV_EVENT_RELEASED, info);
 }
 static void onColor(lv_event_t *e)
 {
-    settings.accent = (int)(intptr_t)lv_event_get_user_data(e);
+    settings.hands = settings.rings = PRESETS[(intptr_t)lv_event_get_user_data(e)];
+    settingsChanged(true);
+}
+static void onFace(lv_event_t *e)
+{
+    settings.face = (int)(intptr_t)lv_event_get_user_data(e);
     settingsChanged(true);
 }
 static void buildSettings()
 {
+    static SliderInfo goal = { &settings.goal, 500, "", nullptr };
     static SliderInfo brightness = { &settings.brightness, 5, "%", nullptr };
     static SliderInfo timeout = { &settings.timeout, 5, "s", nullptr };
+    const lv_coord_t scrolled = lv_obj_get_scroll_y(settingsList);
     lv_obj_clean(settingsList);
     slider("Helligkeit", &brightness, 10, 100);
     slider("Display aus nach", &timeout, 10, 120);
@@ -1146,23 +1249,38 @@ static void buildSettings()
     toggle("WLAN", &settings.wifi);
     toggle("Nachrichten anzeigen", &settings.popup);
     toggle("Vibration", &settings.vibration);
-    lv_obj_t *c = card("Farbe", 112);
-    for (int i = 0; i < ACCENT_COUNT; i++) {
+    slider("Schrittziel", &goal, 1000, 30000);
+    toggle("24-Stunden-Format", &settings.hour24);
+    toggle("Tempo in mph", &settings.mph);
+    static const char *const FACES[FACE_COUNT] = { "Sport", "Digital", "Schlicht" };
+    lv_obj_t *c = card("Zifferblatt", 126);
+    for (int i = 0; i < FACE_COUNT; i++) {
+        lv_obj_t *b = button(c, FACES[i], onFace, (void *)(intptr_t)i, 102, i == settings.face ? 0x1E7F3C : 0x2A2A2E);
+        lv_obj_align(b, LV_ALIGN_BOTTOM_LEFT, 14 + i * 110, -10);
+    }
+    c = card("Farbe", 112);
+    for (int i = 0; i < PRESET_COUNT; i++) {
         lv_obj_t *d = lv_btn_create(c);
         lv_obj_set_size(d, 50, 50);
         lv_obj_align(d, LV_ALIGN_BOTTOM_LEFT, 30 + i * 80, -10);
         lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(d, lv_color_hex(ACCENTS[i]), 0);
-        lv_obj_set_style_border_width(d, i == settings.accent ? 4 : 0, 0);
+        lv_obj_set_style_bg_color(d, lv_color_hex(PRESETS[i]), 0);
+        lv_obj_set_style_border_width(d, PRESETS[i] == settings.rings ? 4 : 0, 0);
         lv_obj_set_style_border_color(d, lv_color_white(), 0);
         lv_obj_add_event_cb(d, onColor, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
-    toggle("Sekundenzeiger", &settings.seconds);
+    toggle("Sekunden", &settings.seconds);
     toggle("Digitalzeit", &settings.digital);
-    toggle("24-Stunden-Format", &settings.hour24);
-    toggle("Tempo in mph", &settings.mph);
+    toggle("Schritte", &settings.steps);
+    toggle("Wetter", &settings.weather);
+    toggle("Akku", &settings.battery);
+    toggle("Nachrichtenzähler", &settings.messages);
+    toggle("Datum", &settings.date);
+    wrapped(settingsList, "Hintergrundbild, freie Farben und eigene Schnellantworten: in der Handy-App unter Anpassen.", &font_de_20, 0x888888);
     lv_obj_t *note = wrapped(settingsList, "Energiesparen: dunkler, früher aus, WLAN aus, langsamerer Prozessor.", &font_de_20, 0x888888);
     lv_obj_set_width(note, 320);
+    lv_obj_update_layout(settingsList);
+    lv_obj_scroll_to_y(settingsList, scrolled, LV_ANIM_OFF);
 }
 
 // ---------- Apps und obere Leiste ----------
@@ -1276,6 +1394,7 @@ static void tick(lv_timer_t *)
     updatePairing();
     updateTopBar();
     int timeout = settings.saver ? min(settings.timeout, 10) : settings.timeout;
+    if (backgroundBusy()) uiWake();
     if (otaOverlay) {                                       // Update-Modus: wach bleiben
         if (overlay != otaOverlay) { otaOverlay = nullptr; otaEnable(false); }
         else {

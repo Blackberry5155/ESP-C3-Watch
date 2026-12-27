@@ -35,7 +35,7 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 - Alle 5 Minuten verbindet sie sich kurz und vibriert, wenn es neue Nachrichten gibt.
 - **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 5 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 15 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
 - Navigationsansagen, Musikanzeige, Tempo und **Uhr suchen** gehen nur bei eingeschaltetem Display.
-- Wach bleibt die Uhr bei laufendem Update, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
+- Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild ankommt, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
 
 ### Tiefschlaf
 - **Einschlafen:** BOOT 3 Sekunden halten und loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
@@ -48,6 +48,17 @@ Bei Nachrichten, Anrufen, Timer, Navigationsanweisungen, Tagesziel und Handysuch
 Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
 
 **Tempo:** kommt vom GPS des Handys (Freigabe „Genauer Standort“).
+
+## Anpassen
+In der Handy-App auf der Seite **Anpassen** (ab Firmware 2.3.0). Die Vorschau zeigt sofort, wie es aussieht. Schläft die Uhr, übernimmt sie die Änderungen bei der nächsten Verbindung.
+- **Zifferblatt:** Sport, Digital oder Schlicht.
+- **Hintergrund:** eigenes Foto mit wählbarem Ausschnitt oder eines der mitgelieferten Bilder, dazu **Abdunkeln**, damit die Schrift lesbar bleibt. Er erscheint nur auf dem Zifferblatt und braucht eine SD-Karte in der Uhr.
+- **Farben:** Zeiger (oder Uhrzeit), Ringe und Text einzeln und frei.
+- **Anzeigen:** Schritte, Wetter, Akku, Nachrichtenzähler, Datum, Digitalzeit und Sekunden einzeln ein- und ausblenden.
+- **Schnellantworten:** bis zu 8 eigene Texte zum Antworten.
+- **Einstellungen der Uhr:** Helligkeit, Display-Zeit, Schrittziel, Vibration, 24 Stunden, mph, WLAN und Energiesparmodus.
+
+Fast alles davon steht auch an der Uhr unter **Einstellungen**. Eigene Fotos, freie Farben und die Texte der Schnellantworten gehen nur am Handy. Die Bilder liegen auf der Uhr in `/bilder`; gelöschte räumt die Uhr bei der nächsten Verbindung weg.
 
 ## WhatsApp und Signal
 Die App **Nachrichten** zeigt oben, wer zuletzt geschrieben hat (grün: WhatsApp, blau: Signal). **Alle Kontakte** öffnet das Telefonbuch mit allen, die WhatsApp oder Signal haben. Meldungen anderer Apps stehen unter **Mitteilungen**.
@@ -66,7 +77,7 @@ Auf der Seite **Gemini** die Frage sprechen oder tippen. Die Handy-App tippt sie
 - Ändert Google die Gemini-App, kann das Ablesen ausfallen. Dann in der Handy-App **Einstellungen → Protokoll teilen**.
 
 ## Schritte
-Der Bewegungssensor der Uhr zählt, auch bei ausgeschaltetem Display. Oben auf dem Zifferblatt stehen die Schritte von heute, der blaue Ring zeigt das Tagesziel (`STEP_GOAL` in `app.h`, 10000).
+Der Bewegungssensor der Uhr zählt, auch bei ausgeschaltetem Display. Oben auf dem Zifferblatt stehen die Schritte von heute, der Ring aussen zeigt das Tagesziel (**Einstellungen → Schrittziel**, ab Werk 10000).
 Gezählt wird ab 10 Schritten am Stück. Alle 10 Minuten gehen die Schritte an die Handy-App.
 
 ## Navigation einrichten
