@@ -89,6 +89,7 @@ void diagPoll()
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
     stepsDiag();
+    Serial.printf("Schlaf: %u Mal\n", napCount());
     Serial.printf("Einstellungen: wifi=%d saver=%d, Display aus=%d\n", settings.wifi, settings.saver, displayOff);
     bool sd = sdMount();
     Serial.printf("SD eingebunden=%d Typ=%d Groesse=%llu MB\n", sd, sd ? (int)SD_MMC.cardType() : -1,

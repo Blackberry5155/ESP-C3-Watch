@@ -77,13 +77,15 @@ enum class ChatApp(val key: String, val title: String, val packageName: String, 
     SIGNAL("signal", "Signal", "org.thoughtcrime.securesms", "vnd.android.cursor.item/vnd.org.thoughtcrime.securesms.contact")
 }
 
-class Calls(private val context: Context, private val send: (String) -> Unit) : BroadcastReceiver() {
-    private var ringing = false
+class Calls(private val context: Context, private val send: (String) -> Unit, private val changed: (ringing: Boolean) -> Unit) : BroadcastReceiver() {
+    var ringing = false; private set
     private var active = false
     private var who = ""
 
     fun start() = context.registerReceiver(this, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED), Context.RECEIVER_EXPORTED)
     fun stop() = context.unregisterReceiver(this)
+    /** Nach dem Verbinden: Die Uhr weiss nicht, was inzwischen war. */
+    fun report() { if (ringing) call("incoming") else if (!active) call("end") }
 
     @Suppress("DEPRECATION")
     override fun onReceive(c: Context, intent: Intent) {
@@ -108,6 +110,7 @@ class Calls(private val context: Context, private val send: (String) -> Unit) : 
                 who = ""
             }
         }
+        changed(ringing)
     }
     private fun call(cmd: String) = send(Protocol.line("call", "cmd" to cmd, "name" to Protocol.fit(who, 200)))
 

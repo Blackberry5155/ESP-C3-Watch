@@ -115,6 +115,21 @@ class AndroidTest {
     }
 
     // ---------- Bilder der Seiten ----------
+    @Test fun `Anruf weckt die Uhr und wird nach dem Verbinden gemeldet`() {
+        assertEquals("7a1e0005-5b0e-4c2a-9c3f-3cdc75aa01fe", Beacon.id("3C:DC:75:AA:01:FE").toString())
+        val rings = mutableListOf<Boolean>()
+        val calls = Calls(app, { sent += it }) { rings += it }
+        fun phone(state: String, number: String? = null) = calls.onReceive(app, Intent().putExtra("state", state).putExtra("incoming_number", number))
+        calls.report()
+        assertTrue(sent.single().contains("\"cmd\":\"end\""))
+        phone("RINGING"); phone("RINGING", "0791234567"); sent.clear()
+        calls.report()
+        assertTrue(sent.single(), sent[0].contains("\"cmd\":\"incoming\",\"name\":\"0791234567\""))
+        phone("OFFHOOK"); sent.clear(); calls.report()
+        assertTrue("im Gespräch nichts melden", sent.isEmpty())
+        phone("IDLE")
+        assertEquals(listOf(true, true, false, false), rings)
+    }
     private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle) {
         fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
         val steps = listOf(s("Bluetooth", true), s("Zugriff auf Mitteilungen", ok, true), s("Bedienungshilfe", ok, true), s("Kontakte", true))
@@ -138,6 +153,7 @@ class AndroidTest {
     }
     private val connected get() = WatchState("a", true, 87, "2.0.0", (0L..6L).associate { LocalDate.now().minusDays(it).format(DateTimeFormatter.BASIC_ISO_DATE) to (4200 + it.toInt() * 1337 % 7000) })
     @Test fun uhr() { page("uhr", 0, true, connected, true); compose.onNodeWithText("Uhr suchen").assertIsDisplayed() }
+    @Test fun schlaf() { page("schlaf", 0, true, connected.copy(connected = false, asleep = true), true); compose.onNodeWithText("Uhr schläft").assertIsDisplayed(); compose.onNodeWithText("Uhr suchen").assertDoesNotExist() }
     @Test fun suche() { page("suche", 0, true, WatchState(), false) }
     @Test fun update() { page("update", 1, true, connected, true); compose.onNodeWithText("Version 2.1.0 installieren").assertIsEnabled(); compose.onNodeWithText("Anzeigen").performClick(); compose.onNodeWithText("2027-01-10").assertExists() }
     @Test fun laden() { page("laden", 1, false, connected, true, Firmware.State.Busy("Wird auf die Uhr übertragen", 0.42f)) }

@@ -33,8 +33,10 @@ object Log {
 
 data class WatchState(
     val address: String? = null, val connected: Boolean = false, val battery: Int = -1, val firmware: String? = null,
-    val steps: Map<String, Int> = emptyMap(), val finding: Boolean = false
-)
+    val steps: Map<String, Int> = emptyMap(), val finding: Boolean = false, val asleep: Boolean = false
+) {
+    val awake get() = connected && !asleep
+}
 
 /** Verbindet die Uhr mit allem, was das Handy kann. Läuft auf dem Haupt-Thread. */
 object Hub : BleLink.Events {
@@ -52,14 +54,17 @@ object Hub : BleLink.Events {
     lateinit var outbox: Outbox; private set
     lateinit var messages: Messages; private set
     lateinit var assistant: Assistant; private set
+    private lateinit var beacon: Beacon
     private var timer: Job? = null
+    private var resting: Job? = null
 
     fun start(app: Application) {
         context = app
         settings = app.getSharedPreferences("app", Context.MODE_PRIVATE)
         ble = BleLink(app, CoroutineScope(SupervisorJob() + Dispatchers.Default), this)
         contacts = Contacts(app)
-        calls = Calls(app, ble::send)
+        calls = Calls(app, ble::send, ::ringing)
+        beacon = Beacon(app)
         music = Music(app, ble::send)
         gps = Gps(app, ble::send)
         finder = Finder(app)
@@ -72,6 +77,15 @@ object Hub : BleLink.Events {
     /** false während der kurzen Kontrolle im Schlafmodus: Dann will die Uhr nur Mitteilungen. */
     var normal = false; private set
 
+    /** Eine schlafende Uhr hört nur auf die Kennung. */
+    private fun ringing(on: Boolean) {
+        val address = watch.value.address
+        if (!on || address == null) return beacon.stop()
+        if (ble.ready || beacon.sending) return
+        beacon.start(address)
+        ble.hurry()
+    }
+
     fun pair(address: String?) {
         settings.edit().putString("address", address).apply()
         watch.value = WatchState(address, steps = watch.value.steps)
@@ -80,7 +94,7 @@ object Hub : BleLink.Events {
 
     fun toast(text: String) = Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
 
-    override fun onReady() { scope.launch { watch.value = watch.value.copy(connected = true) } }
+    override fun onReady() { scope.launch { beacon.stop(); watch.value = watch.value.copy(connected = true) } }
     override fun onLost() {
         scope.launch {
             normal = false
@@ -101,6 +115,12 @@ object Hub : BleLink.Events {
         val type = j.optString("t")
         val action = j.optString("n")
         when (type) {
+            "nap" -> {
+                Log.add("Uhr: schläft")
+                sleeps(true)
+                ble.rest()
+                if (calls.ringing) ringing(true)
+            }
             "ver" -> greet(j.optString("app").ifEmpty { null }, j.optBoolean("sleep"))
             "status" -> if (j.has("bat")) watch.value = watch.value.copy(battery = j.getInt("bat"))
             "notify" -> if (action == "REPLY") messages.reply(j.getLong("id"), j.getString("msg")) else messages.dismiss(j.getLong("id"))
@@ -117,10 +137,18 @@ object Hub : BleLink.Events {
         }
     }
 
+    private fun sleeps(on: Boolean) {
+        watch.value = watch.value.copy(asleep = on)
+        resting?.cancel()
+        // Zwei Kontrollen verpasst: Die Uhr ist wohl nicht mehr in der Nähe
+        if (on) resting = scope.launch { delay(12 * 60_000); watch.value = watch.value.copy(asleep = false) }
+    }
     private suspend fun greet(firmware: String?, sleeping: Boolean) {
         Log.add("Uhr: Firmware ${firmware ?: "alt"}${if (sleeping) ", kurze Kontrolle" else ""}")
         ble.send("setTime(${System.currentTimeMillis() / 1000})\n")
         watch.value = watch.value.copy(firmware = firmware ?: "")
+        sleeps(sleeping)
+        calls.report()
         messages.flush()
         if (sleeping) return
         normal = true

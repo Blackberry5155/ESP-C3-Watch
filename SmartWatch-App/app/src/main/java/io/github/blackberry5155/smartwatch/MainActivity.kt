@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.launch
 
 data class Found(val address: String, val name: String, val signal: Int)
+private val NEARBY = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
 data class Step(val title: String, val why: String, val done: Boolean, val special: Boolean = false, val act: () -> Unit)
 
 class MainActivity : ComponentActivity() {
@@ -80,12 +81,12 @@ class MainActivity : ComponentActivity() {
         fun all(vararg p: String) = p.all(::allowed)
         fun ask(vararg p: String): () -> Unit = { asked = p.any(::shouldShowRequestPermissionRationale) || asked; permission.launch(arrayOf(*p)) }
         fun open(action: String): () -> Unit = { startActivity(Intent(action)) }
-        val bluetooth = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        val bluetooth = NEARBY
         val phone = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.ANSWER_PHONE_CALLS)
         val place = arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
         val listeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
         steps = listOf(
-            Step("Bluetooth", "Verbindet das Handy mit der Uhr.", all(*bluetooth), act = ask(*bluetooth)),
+            Step("Bluetooth", "Verbindet das Handy mit der Uhr und weckt sie bei Anrufen.", all(*bluetooth), act = ask(*bluetooth)),
             Step("Hinweis im Hintergrund", "Zeigt, ob die Uhr verbunden ist.", all(Manifest.permission.POST_NOTIFICATIONS), act = ask(Manifest.permission.POST_NOTIFICATIONS)),
             Step("Zugriff auf Mitteilungen", "Bringt Nachrichten, Navigation und Musik auf die Uhr.", listeners.contains(packageName), true, open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)),
             Step("Bedienungshilfe", "Damit sendet die App neue Nachrichten in WhatsApp und Signal und fragt die Gemini-App. Sie liest den Bildschirm nur, während ein Auftrag von der Uhr läuft.",
@@ -117,7 +118,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("MissingPermission")
     private fun search() {
         if (!allowed(Manifest.permission.BLUETOOTH_SCAN) || !allowed(Manifest.permission.BLUETOOTH_CONNECT))
-            return permission.launch(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
+            return permission.launch(NEARBY)
         val adapter = getSystemService(BluetoothManager::class.java).adapter
         if (adapter?.isEnabled != true) return startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
         stopSearch()

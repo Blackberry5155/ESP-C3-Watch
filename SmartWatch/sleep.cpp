@@ -106,7 +106,7 @@ static void checkPhone()
         delay(10);
     }
     delay(1500);                                  // Vibration fertig werden lassen
-    bleStop();
+    bleEnd();
 }
 
 void sleepResume()
@@ -135,7 +135,8 @@ void sleepNow(void (*screenPower)(bool))
     stepsSleep();
     wantVibration = settings.vibration;
     netEnable(false);
-    bleStop();
+    bleEnd();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     SD_MMC.end();
     startNow = false;
     nextCheck = time(nullptr) + CHECK_EVERY;

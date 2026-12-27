@@ -134,6 +134,7 @@ void loop()
         otaPoll();
         diagPoll();
         if (sleepWanted) sleepNow(screenPower);
+        napPoll();
     }
     delay(displayOff && !filesActive() ? 50 : 5);
 }

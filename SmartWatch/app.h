@@ -12,7 +12,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.0.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.1.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
@@ -38,6 +38,7 @@ struct State {
     uint32_t gpsAt = 0; bool gpsWanted = false;
     double lat = 0, lon = 0; float course = -1; bool hasPos = false; uint32_t posAt = 0;
     int mapZoom = 16;
+    uint32_t timeAt = 0;                       // millis() der letzten Uhrzeit vom Handy (Anfang jeder Verbindung)
     int steps = -1;                            // heute; -1 = kein Sensor
 };
 extern State state;
@@ -51,15 +52,18 @@ void settingsLoad();
 bool settingsSave();
 
 // Bluetooth (ble_link.cpp)
-void bleBegin();
+bool bleBegin();                              // false = Bluetooth startet nicht
 void blePoll(void (*line)(const std::string &) = nullptr);   // Zeilen empfangen und senden; ohne line an gbHandleLine
-void bleStop();                               // vor dem Tiefschlaf sauber trennen
+bool bleEnd();                                // trennen und Funk ganz ausschalten; geht nur, wenn kein Auftrag läuft
+bool bleIdle();                               // nichts mehr zu senden
+void bleHello();                              // meldet sich beim Handy noch einmal an, z. B. nach der kurzen Kontrolle
+void bleOtaReport(const String &s);
 bool bleConnected();
 extern bool uiTest;                           // Testbetrieb (diag.cpp): nichts mit dem Handy austauschen
 void bleSend(const String &json);             // eine Zeile an das Handy
 uint32_t bleVoiceChunk();                     // so viele Bytes passen in ein Tonpaket
 void bleSendVoice(uint32_t offset, const uint8_t *data, size_t length);
-extern bool bleShortVisit;                    // Kontrolle im Tiefschlaf: das Handy soll nur Mitteilungen schicken
+extern bool bleShortVisit;                    // Kontrolle im Schlaf: das Handy soll nur Mitteilungen schicken
 
 // Protokoll (gadgetbridge.cpp)
 void gbHandleLine(const std::string &line);
@@ -88,8 +92,8 @@ void netEnable(bool on);
 bool filesActive();
 
 // Update über Bluetooth (ota.cpp)
-class BLEServer;
-void otaBegin(BLEServer *server);
+void otaControl(const String &cmd);           // vom Handy, siehe ble_link.cpp
+void otaData(const uint8_t *data, size_t length);
 void otaEnable(bool on);
 int  otaPercent();                            // -1 = kein Update läuft
 void otaPoll();
@@ -116,6 +120,14 @@ void uiGoalReached();
 void pmuRailOn(int aldo);
 void batteryBeginAlone();                     // Akku einmal prüfen, ohne dass Display und Touch laufen
 
+// Schlaf bei dunklem Display (nap.cpp): Bluetooth ist aus, der Speicher bleibt erhalten
+void napPoll();
+unsigned napCount();
+// Hört kurz, ob das Handy einen Anruf meldet (listen.cpp). Nur zwischen bleEnd() und bleBegin()
+bool listenBegin();
+bool listenForCall();
+void listenEnd();
+
 // Tiefschlaf (sleep.cpp)
 static const uint32_t BOOT_HOLD_MS = 3000;
 void sleepResume();                           // ganz am Anfang von setup(): kehrt nur zurück, wenn die Uhr starten soll
@@ -127,6 +139,7 @@ extern volatile bool sleepWanted;             // von ui.cpp gesetzt, von loop() 
 enum Vibration { VIB_STOP, VIB_SHORT, VIB_MESSAGE, VIB_ALARM, VIB_CALL, VIB_BATTERY };
 void vibrateBegin();
 bool vibrate(Vibration v);                    // kehrt sofort zurück; false = vibriert nicht
+bool vibrating();
 
 // Mikrofon (audio.cpp)
 static const int MIC_RATE = 16000;
@@ -163,6 +176,7 @@ bool uiMapVisible();
 void uiMapChanged();
 void uiBegin(void (*screenPower)(bool on), void (*brightness)(int percent));
 void uiWake();                                // hält das eingeschaltete Display an; schaltet es nicht ein
+uint32_t uiQuietFor();                        // so viele ms darf die Uhr schlafen; 0 = gerade beschäftigt. Unter lvgl_port_lock()
 void uiBootButton();                          // Display ein/aus
 void uiMessagesChanged();
 void uiNewMessage();

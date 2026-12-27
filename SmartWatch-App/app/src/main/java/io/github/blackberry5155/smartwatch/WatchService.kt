@@ -40,7 +40,7 @@ class WatchService : Service() {
         Hub.calls.start()
         Hub.music.start()
         status = Hub.scope.launch {
-            Hub.watch.map { it.connected }.distinctUntilChanged().collect { getSystemService(NotificationManager::class.java).notify(1, notification(it)) }
+            Hub.watch.map { it.awake to it.asleep }.distinctUntilChanged().collect { getSystemService(NotificationManager::class.java).notify(1, notification()) }
         }
     }
     override fun onDestroy() {
@@ -55,7 +55,7 @@ class WatchService : Service() {
         var types = base
         if (allowed(Manifest.permission.RECORD_AUDIO)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         if (allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        val note = notification(Hub.watch.value.connected)
+        val note = notification()
         val started = runCatching { startForeground(1, note, types) }.map { allTypes = true }.recoverCatching {
             if (!allTypes) startForeground(1, note, base)
         }
@@ -66,11 +66,11 @@ class WatchService : Service() {
         return START_STICKY
     }
 
-    private fun notification(connected: Boolean): Notification {
+    private fun notification(): Notification {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("verbindung", "Verbindung zur Uhr", NotificationManager.IMPORTANCE_LOW))
         return Notification.Builder(this, "verbindung").setSmallIcon(R.drawable.ic_watch).setOngoing(true)
-            .setContentTitle(if (connected) "Uhr verbunden" else "Warte auf die Uhr")
+            .setContentTitle(Hub.watch.value.run { if (awake) "Uhr verbunden" else if (asleep) "Uhr schläft" else "Warte auf die Uhr" })
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
     }
 

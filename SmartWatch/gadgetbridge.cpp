@@ -211,6 +211,7 @@ void gbSetTime(const std::string &line)
 {
     size_t t = line.find("setTime(");
     if (t != std::string::npos) {
+        state.timeAt = millis();
         struct timeval tv = { (time_t)strtoul(line.c_str() + t + 8, nullptr, 10), 0 };
         if (tv.tv_sec > 1700000000) settimeofday(&tv, nullptr);
     }

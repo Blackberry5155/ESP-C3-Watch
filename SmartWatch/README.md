@@ -18,7 +18,14 @@ Nach einem Neustart des Handys einmal entsperren. Wetter kommt von open-meteo.co
 - Anruf, Tastatur, Aufnahme und Update lassen sich nicht wegwischen, dort die Tasten benutzen.
 - Oben rechts steht der Akku (auf dem Zifferblatt links im Ring), links davon ein blauer Punkt, solange etwas ungelesen ist.
 
-Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen, Nachrichten und Anrufe schalten es nicht ein.
+Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen und Nachrichten schalten es nicht ein, nur ein eingehender Anruf.
+
+### Schlaf bei dunklem Display
+- Sobald das Display aus ist, schläft die Uhr und trennt Bluetooth. BOOT weckt sie sofort, das Handy ist nach einigen Sekunden wieder verbunden. Verlauf, Timer und Schritte laufen weiter.
+- Alle 5 Minuten verbindet sie sich kurz und vibriert, wenn es neue Nachrichten gibt.
+- **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 5 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 15 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
+- Navigationsansagen, Musikanzeige, Tempo und **Uhr suchen** gehen nur bei eingeschaltetem Display.
+- Wach bleibt die Uhr bei laufendem Update, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
 
 ### Tiefschlaf
 - **Einschlafen:** BOOT 3 Sekunden halten und loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
@@ -65,7 +72,7 @@ Die Navigationsseite zeigt eine Karte von OpenStreetMap um die eigene Position (
 - Die Routenlinie von Google Maps ist nicht verfügbar, nur Pfeil, Distanz und Anweisung.
 
 ## Update
-In der Handy-App unter **Update**:
+Die Version der Uhr steht unter **Mehr**. In der Handy-App unter **Update** (Display der Uhr dabei einschalten):
 - **Neuste Version:** kommt aus den GitHub-Releases dieses Repositorys, ältere stehen unter **Alle Versionen**.
 - **Eigene Version:** in der Arduino IDE **Sketch → Kompilierte Binärdatei exportieren**, die Datei `SmartWatch.ino.bin` (nicht `merged` oder `bootloader`) aufs Handy kopieren und wählen.
 
@@ -77,7 +84,7 @@ Ein Release entsteht von selbst: `FW_VERSION` in `app.h` erhöhen und auf `main`
 `SmartWatch-App/` in Android Studio öffnen oder dort `./gradlew assembleRelease` ausführen. Der Schlüssel kommt über `SMARTWATCH_KEYSTORE` (Pfad) und `SMARTWATCH_KEYSTORE_PASSWORD`. Nur mit demselben Schlüssel lässt sich eine neue APK über die alte installieren.
 
 ## Stromsparen
-Ist das Display aus, gehen Panel, Touch und WLAN schlafen und der Prozessor läuft langsamer; Bluetooth bleibt verbunden.
+Ist das Display aus, schläft die ganze Uhr, siehe „Schlaf bei dunklem Display“.
 
 ## Grenzen
 - Google Maps: nur Abbiegehinweise vom Handy, keine Karte.
@@ -85,4 +92,4 @@ Ist das Display aus, gehen Panel, Touch und WLAN schlafen und der Prozessor läu
 - Bluetooth ist ohne Kopplung: Ist kein Handy verbunden, kann sich ein fremdes Gerät in der Nähe verbinden.
 
 ## Prüfen über USB
-Im seriellen Monitor: `a` prüft das Mikrofon 2 Sekunden lang, `v` vibriert, `b` wirkt wie die BOOT-Taste.
+Schläft die Uhr, fehlt der USB-Anschluss am PC: BOOT drücken. Im seriellen Monitor: `a` prüft das Mikrofon 2 Sekunden lang, `v` vibriert, `b` wirkt wie die BOOT-Taste.

@@ -79,14 +79,16 @@ void stepsReport()                                // Tag und Gesamtzahl, darum d
 }
 static void save() { prefs.putBytes("s", &saved, sizeof(saved)); }
 
-void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
+void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer, im Schlaf seltener
 {
     if (!imu) return;
     int a = rd(0x5A), b = rd(0x5B), c = rd(0x5C);
     if (a >= 0 && b >= 0 && c >= 0) {
         uint32_t counter = a | b << 8 | c << 16;
         uint32_t d = counter >= lastCounter ? counter - lastCounter : counter;
-        if (d < 200) pending += d;                // mehr geht in 3 s nicht: Lesefehler
+        static uint32_t polledAt = 0;
+        if (d < 200 + (millis() - polledAt) / 250) pending += d;     // mehr als 4 pro Sekunde geht nicht: Lesefehler
+        polledAt = millis();
         lastCounter = counter;
     }
     time_t now = time(nullptr);

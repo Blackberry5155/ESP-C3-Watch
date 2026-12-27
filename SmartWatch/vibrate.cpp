@@ -47,6 +47,7 @@ void vibrateBegin()
     xTaskCreate(vibrateTask, "motor", 2560, nullptr, 2, &task);
 }
 
+bool vibrating() { return active != VIB_STOP || (task && digitalRead(MOTOR)); }
 bool vibrate(Vibration v)
 {
     if (!task || (v != VIB_STOP && !settings.vibration)) return false;

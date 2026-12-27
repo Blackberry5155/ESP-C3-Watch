@@ -464,16 +464,24 @@ void uiGoalReached()
 
 // ---------- Anrufe ----------
 static lv_obj_t *callOverlay = nullptr;
+static bool ringing = false, screenWanted = false;
 static void onCall(lv_event_t *e)
 {
     vibrate(VIB_STOP);
+    ringing = false;
     const char *action = (const char *)lv_event_get_user_data(e);
     bleSend(String("{\"t\":\"call\",\"n\":\"") + action + "\"}");
     closeOverlay();
 }
 void uiCall(const String &cmd, const String &who)
 {
-    vibrate(cmd == "incoming" ? VIB_CALL : VIB_STOP);
+    static String ringingWho;
+    bool was = ringing;
+    ringing = cmd == "incoming";
+    if (ringing && was && who == ringingWho) return;        // nach dem Verbinden meldet das Handy den Anruf noch einmal
+    ringingWho = who;
+    if (ringing) { vibrate(VIB_CALL); screenWanted = true; }   // nur ein Anruf schaltet das Display ein
+    else if (was) vibrate(VIB_STOP);
     if (cmd == "incoming" || cmd == "outgoing") {
         lv_obj_t *o = openOverlay(cmd == "incoming" ? "Anruf" : "Ruft an...");
         callOverlay = overlay;
@@ -999,7 +1007,7 @@ static void applyPower()
     setCpuFrequencyMhz(settings.saver ? 80 : 240);
 }
 static void buildSettings();
-// Display aus: alles abschalten oder verlangsamen, Bluetooth bleibt für Nachrichten an
+// Display aus: alles abschalten oder verlangsamen; schlafen legt sich die Uhr in nap.cpp
 static void sleepMode(bool sleep)
 {
     lv_indev_t *touch = lv_indev_get_next(nullptr);
@@ -1206,6 +1214,13 @@ static void pollBoot(void *)                      // alle 20 ms, unabhängig von
     else if (held && held++ == BOOT_HOLD_MS / 20) bootLong = true;
 }
 void uiBootButton() { bootPressed = true; }
+uint32_t uiQuietFor()
+{
+    if (screenOn || bootPressed || bootLong || screenWanted || ringing || otaOverlay || aiPhase() != AI_IDLE) return 0;
+    if (!cdRunning) return UINT32_MAX;
+    int32_t rest = cdEnd - millis();
+    return rest > 0 ? rest : 0;
+}
 
 static void tick(lv_timer_t *)
 {
@@ -1224,6 +1239,14 @@ static void tick(lv_timer_t *)
     static uint32_t sleepAt = 0;                            // Tiefschlaf angekündigt
     bool toggle = bootPressed, announce = bootLong && !sleepAt && otaPercent() < 0;
     bootPressed = bootLong = false;
+    static uint32_t phoneAt = 0;
+    if (bleConnected()) phoneAt = millis();
+    if (ringing) {
+        uiWake();                                           // zeigen, solange es klingelt
+        if (millis() - phoneAt > 10000) uiCall("end", "");  // Handy weg: das Ende kommt nicht mehr
+    }
+    if (screenWanted && !screenOn) toggle = true;
+    screenWanted = false;
     if (sleepAt) { toggle = false; uiWake(); }
     if (announce) { sleepAt = millis() | 1; toggle = !screenOn; uiWake(); }
     if (screenOn && (toggle || lv_disp_get_inactive_time(nullptr) > (uint32_t)timeout * 1000)) {
@@ -1274,6 +1297,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     esp_timer_create_args_t boot = {};
     boot.callback = pollBoot;
     boot.name = "boot";
+    boot.skip_unhandled_events = true;            // nach dem Schlaf nicht hunderte Male nachholen
     esp_timer_handle_t bootTimer;
     if (esp_timer_create(&boot, &bootTimer) == ESP_OK) esp_timer_start_periodic(bootTimer, 20000);
     lv_obj_t *scr = lv_scr_act();
@@ -1393,6 +1417,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     button(r, "Reset", onTimerReset);
 
     p = page(tiles[T_MORE], "Mehr");
+    wrapped(p, (String("Version ") + FW_VERSION).c_str());
     wifiLabel = wrapped(p, "", &font_de_20, 0xBBBBBB);
     button(p, LV_SYMBOL_WIFI " WLAN verbinden", onWifi, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über WLAN", onFiles, nullptr, 340);

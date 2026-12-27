@@ -90,15 +90,16 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
     if (p.watch.address == null) return Search(p)
     Card {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(10.dp).background(if (p.watch.connected) colors.primary else colors.outline, CircleShape))
-            Text(if (p.watch.connected) "Verbunden" else "Nicht verbunden", style = MaterialTheme.typography.headlineSmall)
+            Box(Modifier.size(10.dp).background(if (p.watch.awake) colors.primary else colors.outline, CircleShape))
+            Text(when { p.watch.awake -> "Verbunden"; p.watch.asleep -> "Uhr schläft"; else -> "Nicht verbunden" }, style = MaterialTheme.typography.headlineSmall)
         }
-        if (p.watch.connected) Small(listOfNotNull(if (p.watch.battery >= 0) "Akku ${p.watch.battery} %" else null,
+        if (p.watch.awake) Small(listOfNotNull(if (p.watch.battery >= 0) "Akku ${p.watch.battery} %" else null,
             p.watch.firmware?.let { if (it.isEmpty()) "Alte Firmware" else "Firmware $it" }).joinToString(", "))
+        else if (p.watch.asleep) Small("Sie schaut alle 5 Minuten nach Nachrichten, Anrufe wecken sie. BOOT-Taste drücken, dann verbindet sie sich.")
         else Small("Die App verbindet sich von selbst, sobald die Uhr in der Nähe und eingeschaltet ist.")
-        if (p.watch.connected && p.watch.firmware?.isEmpty() == true) Small("Bitte zuerst die Uhr aktualisieren (Seite Update). Vorher gehen neue Nachrichten und Gemini nicht.", colors.error)
-        if (!p.watch.connected && p.gadgetbridge) Small("Gadgetbridge ist noch installiert. Trenne dort die Uhr oder entferne die App, sonst hält sie die Verbindung fest.", colors.error)
-        if (p.watch.connected) Second(if (p.watch.finding) "Suche beenden" else "Uhr suchen") { p.find(!p.watch.finding) }
+        if (p.watch.awake && p.watch.firmware?.isEmpty() == true) Small("Bitte zuerst die Uhr aktualisieren (Seite Update). Vorher gehen neue Nachrichten und Gemini nicht.", colors.error)
+        if (!p.watch.awake && !p.watch.asleep && p.gadgetbridge) Small("Gadgetbridge ist noch installiert. Trenne dort die Uhr oder entferne die App, sonst hält sie die Verbindung fest.", colors.error)
+        if (p.watch.awake) Second(if (p.watch.finding) "Suche beenden" else "Uhr suchen") { p.find(!p.watch.finding) }
     }
     val missing = p.steps.count { !it.done }
     if (missing > 0) Card {
@@ -174,7 +175,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
     var older by rememberSaveable { mutableStateOf(false) }
     Card {
         Text("Software der Uhr", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-        Small(when { !p.watch.connected -> "Die Uhr ist nicht verbunden."; installed.isNullOrEmpty() -> "Installiert: ältere Version"; else -> "Installiert: $installed" })
+        Small(when { p.watch.asleep -> "Die Uhr schläft. Bitte zuerst ihre BOOT-Taste drücken."; !p.watch.awake -> "Die Uhr ist nicht verbunden."; installed.isNullOrEmpty() -> "Installiert: ältere Version"; else -> "Installiert: $installed" })
         when (state) {
             is Firmware.State.Busy -> {
                 Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -204,7 +205,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
                     else -> {
                         Text("Neu: Version ${newest.version}")
                         if (newest.notes.isNotEmpty()) Small(newest.notes.take(600))
-                        Big("Version ${newest.version} installieren", p.watch.connected) { p.install(newest) }
+                        Big("Version ${newest.version} installieren", p.watch.awake) { p.install(newest) }
                     }
                 }
             }
@@ -214,7 +215,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
     Card {
         Title("Eigene Version")
         Small("Eine .bin-Datei vom Handy, zum Beispiel SmartWatch.ino.bin aus Arduino.")
-        Second("Datei wählen", p.watch.connected, p.pickFile)
+        Second("Datei wählen", p.watch.awake, p.pickFile)
     }
     val all = p.releases?.getOrNull().orEmpty()
     if (all.isNotEmpty()) Card {
@@ -223,7 +224,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
             Column {
                 for (r in all) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(r.version); Small(r.date) }
-                    TextButton({ p.install(r) }, Modifier.heightIn(min = 48.dp), p.watch.connected) { Text("Installieren") }
+                    TextButton({ p.install(r) }, Modifier.heightIn(min = 48.dp), p.watch.awake) { Text("Installieren") }
                 }
             }
         }

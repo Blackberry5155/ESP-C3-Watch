@@ -40,6 +40,10 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         this.address = address
         open(false)
     }
+    /** Es eilt (Anruf): sofort suchen statt nebenbei. */
+    fun hurry() = handler.post { if (address != null && session == null) { close(); open(false) } }
+    /** Die Uhr legt sich schlafen und trennt gleich. Was jetzt kommt, wartet bis zum nächsten Mal. */
+    fun rest() { if (ready) { ready = false; events.onLost() } }
     fun disconnect() = handler.post { address = null; close() }
 
     fun send(line: String) { sendNow(line) }
@@ -58,6 +62,7 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
     }
     private fun close() {
         session?.cancel()
+        session = null
         pending?.complete(false)
         gatt?.let { it.disconnect(); it.close() }
         gatt = null
