@@ -83,6 +83,7 @@ class Calls(private val context: Context, private val send: (String) -> Unit) : 
     private var who = ""
 
     fun start() = context.registerReceiver(this, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED), Context.RECEIVER_EXPORTED)
+    fun stop() = context.unregisterReceiver(this)
 
     @Suppress("DEPRECATION")
     override fun onReceive(c: Context, intent: Intent) {

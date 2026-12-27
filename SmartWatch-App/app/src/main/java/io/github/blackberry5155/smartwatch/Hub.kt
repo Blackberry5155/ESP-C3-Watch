@@ -125,7 +125,7 @@ object Hub : BleLink.Events {
         if (sleeping) return
         normal = true
         withContext(Dispatchers.IO) { contacts.load() }
-        ble.send(Protocol.line("hello", "contacts" to contacts.revision))
+        hello()
         ble.send(Protocol.line("is_gps_active"))
         music.report(true)
         messages.navigation?.let(ble::send)
@@ -135,9 +135,18 @@ object Hub : BleLink.Events {
             while (true) {
                 Weather.load(context)?.let(ble::send)
                 delay(60 * 60_000)
+                refreshContacts()
                 ble.send("setTime(${System.currentTimeMillis() / 1000})\n")
             }
         }
+    }
+
+    private fun hello() = ble.send(Protocol.line("hello", "contacts" to contacts.revision))
+    /** Neue Kontakte oder gerade erteilte Berechtigung: Die Uhr holt die Liste, wenn sich etwas geändert hat. */
+    suspend fun refreshContacts() {
+        val before = contacts.revision
+        withContext(Dispatchers.IO) { contacts.load() }
+        if (normal && contacts.revision != before) hello()
     }
 
     fun find(on: Boolean) {

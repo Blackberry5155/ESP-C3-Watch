@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
         asked = true
         WatchService.start(this)
         refresh()
+        Hub.scope.launch { Hub.refreshContacts() }
     }
     private val file = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) Firmware.install(fileName(uri)) {

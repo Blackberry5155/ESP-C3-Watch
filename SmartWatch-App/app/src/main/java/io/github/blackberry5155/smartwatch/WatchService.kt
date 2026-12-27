@@ -45,7 +45,7 @@ class WatchService : Service() {
     }
     override fun onDestroy() {
         unregisterReceiver(system)
-        unregisterReceiver(Hub.calls)
+        Hub.calls.stop()
         status?.cancel()
         super.onDestroy()
     }
