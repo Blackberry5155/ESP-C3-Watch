@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.*
 import android.content.*
+import android.graphics.Bitmap
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelUuid
@@ -14,9 +16,13 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class Found(val address: String, val name: String, val signal: Int)
 private val NEARBY = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
@@ -40,14 +46,39 @@ class MainActivity : ComponentActivity() {
             contentResolver.openInputStream(uri)?.use { it.readNBytes(32 * 1024 * 1024) } ?: throw Problem("Die Datei lässt sich nicht lesen.")
         }
     }
+    private var photo by mutableStateOf<Bitmap?>(null)
+    private var ownPictures by mutableStateOf(emptyList<String>())
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            try { photo = withContext(Dispatchers.IO) { Hub.pictures.open(uri) } } catch (e: Problem) { Hub.toast(e.message!!) }
+        }
+    }
+    private fun crop(area: RectF) {
+        val from = photo ?: return
+        photo = null
+        lifecycleScope.launch {
+            try {
+                val id = withContext(Dispatchers.IO) { Hub.pictures.add(from, area) }
+                ownPictures = Hub.pictures.own()
+                Hub.custom.change { it.copy(bg = id) }
+            } catch (e: Exception) { Hub.toast(e.message ?: "Das Bild liess sich nicht speichern.") }
+        }
+    }
+    private fun removePicture(id: String) {
+        Hub.custom.change { if (it.bg == id) it.copy(bg = "") else it }
+        Hub.pictures.remove(id)
+        ownPictures = Hub.pictures.own()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ownPictures = Hub.pictures.own()
         setContent {
             val watch by Hub.watch.collectAsState()
             val outbox by Hub.outbox.items.collectAsState()
             val firmware by Firmware.state.collectAsState()
+            val look by Hub.custom.state.collectAsState()
             val update by AppUpdate.state.collectAsState()
             var releases by remember { mutableStateOf<Result<Firmware.Releases>?>(null) }
             val scope = rememberCoroutineScope()
@@ -62,6 +93,8 @@ class MainActivity : ComponentActivity() {
             SmartWatchTheme {
                 Main(
                     WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove, Hub::pairAgain),
+                    LookPage(watch, look, ownPictures, { withContext(Dispatchers.IO) { Hub.pictures.bitmap(it) } }, Hub.custom::change,
+                        { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, ::removePicture, photo, ::crop, { photo = null }),
                     UpdatePage(watch, firmware, releases?.map { it.watch }, ::load, { r -> Firmware.install(r.version) { Firmware.download(r, progress = it) } },
                         { file.launch(arrayOf("*/*")) }, Firmware::cancel, { Firmware.state.value = Firmware.State.Idle },
                         AppPage(BuildConfig.VERSION_NAME, update, releases?.getOrNull()?.app, { AppUpdate.install(this, it) }, { AppUpdate.cancel(this) },

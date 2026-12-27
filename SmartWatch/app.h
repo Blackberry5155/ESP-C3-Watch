@@ -12,7 +12,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.2.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.3.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
@@ -44,12 +44,35 @@ struct State {
 extern State state;
 
 // Einstellungen (settings.cpp)
-static const int ACCENT_COUNT = 4;
-struct Settings { int brightness = 80, timeout = 30, accent = 0; bool seconds = true, digital = true, hour24 = true, mph = false, saver = false, wifi = true, popup = true, vibration = true; };
+enum Face { FACE_SPORT, FACE_DIGITAL, FACE_SIMPLE, FACE_COUNT };
+struct Settings {
+    int brightness = 80, timeout = 30, goal = 10000;      // Prozent, Sekunden, Schritte am Tag
+    bool hour24 = true, mph = false, saver = false, wifi = true, popup = true, vibration = true;
+    // Zifferblatt
+    int face = FACE_SPORT, dim = 30;                      // dim: Hintergrund so viele Prozent dunkler
+    uint32_t hands = 0x3BD12F, rings = 0x3BD12F, text = 0x22E6E0;
+    bool seconds = true, digital = true, steps = true, weather = true, battery = true, messages = true, date = true;
+    String bg;                                            // Hintergrundbild (background.cpp), leer = keines
+    std::vector<String> replies = { "Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später" };
+};
+static const int PRESET_COUNT = 4;
+static const uint32_t PRESETS[PRESET_COUNT] = { 0x3BD12F, 0xFF7A00, 0x2F9BFF, 0xFF3040 };
 extern Settings settings;
 bool sdMount();
 void settingsLoad();
 bool settingsSave();
+bool settingsSet(const String &key, const String &value);   // prüft den Wert; false = unbekannt oder ungültig
+String settingsJson();                        // alles für die Handy-App
+void settingsReport();
+
+// Hintergrundbilder auf der SD-Karte (background.cpp): 410 x 502, RGB565, höheres Byte zuerst
+bool backgroundId(const String &id);          // gültiger Name eines Bildes
+const lv_img_dsc_t *backgroundImage();        // Bild aus den Einstellungen; nullptr = keines. Nur unter lvgl_port_lock()
+void backgroundKeep(const String &ids);       // alle anderen löschen, das eingestellte bleibt
+bool backgroundControl(const String &cmd);    // Übertragung vom Handy, siehe ota.cpp
+bool backgroundData(const uint8_t *data, size_t length);
+bool backgroundBusy();
+void backgroundPoll();
 
 // Bluetooth (ble_link.cpp)
 bool bleBegin();                              // false = Bluetooth startet nicht
@@ -113,7 +136,6 @@ String filesStart(bool hotspot);              // liefert die Anleitung für den 
 void filesStop();
 
 // Schrittzähler (steps.cpp)
-static const int STEP_GOAL = 10000;            // Tagesziel
 bool stepsBegin();
 void stepsPoll();
 void stepsReport();                           // Stand von heute ans Handy
@@ -192,6 +214,7 @@ void uiShowClock();
 void uiNavChanged();
 void uiMusicChanged();
 void uiWeatherChanged();
+void uiSettingsChanged();                     // die Handy-App hat etwas umgestellt
 void uiUpdateOffer(const String &version);
 void uiCall(const String &cmd, const String &who);
 void uiAlert(const String &title, const String &text);

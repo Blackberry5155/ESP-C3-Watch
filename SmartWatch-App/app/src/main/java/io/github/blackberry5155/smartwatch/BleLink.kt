@@ -230,8 +230,9 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         }
     }
 
-    /** Überträgt eine geprüfte Firmware. Gegenstück: ota.cpp */
-    suspend fun update(image: ByteArray, waiting: () -> Unit, progress: (Float) -> Unit) {
+    private val bulk = Mutex()                   // Firmware und Bilder benutzen denselben Weg
+    private class Bulk(val answers: Channel<String>, val command: suspend (String) -> Unit, val push: suspend (ByteArray, (Float) -> Unit) -> Unit)
+    private suspend fun <T> transfer(what: String, work: suspend Bulk.() -> T): T = bulk.withLock {
         val service = gatt?.getService(OTA) ?: error("Die Uhr ist nicht verbunden.")
         val ctrl = service.getCharacteristic(OTA_CTRL)
         val data = service.getCharacteristic(OTA_DATA)
@@ -239,47 +240,63 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         control = { answers.trySend(it) }
         try {
             if (!listen(ctrl)) {
-                Log.add("Update: Anmeldung abgelehnt, noch ein Versuch")
+                Log.add("$what: Anmeldung abgelehnt, noch ein Versuch")
                 delay(1000)
-                if (!listen(ctrl)) error("Die Uhr nimmt das Update nicht an. $RETRY (1)")
+                if (!listen(ctrl)) error("Die Uhr nimmt das nicht an. $RETRY (1)")
             }
-            suspend fun command(text: String) {
-                if (!write(ctrl, text.toByteArray(), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) error(BROKEN)
-            }
-            // Die Uhr nimmt erst etwas an, wenn dort bestätigt wurde
-            val started = withTimeoutOrNull(120_000) {
-                while (true) {
-                    command("BEGIN ${image.size}")
-                    val answer = withTimeoutOrNull(15_000) { answers.receive() } ?: error("Die Uhr antwortet nicht. $RETRY (2)")
-                    if (answer == "OK 0") break
-                    if ("nicht offen" !in answer) error(answer.removePrefix("ERR "))
-                    waiting()
-                    delay(1500)
+            Bulk(answers, { if (!write(ctrl, it.toByteArray(), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) error(BROKEN) }) { bytes, progress ->
+                fast(true)
+                val chunk = minOf(mtu - 3, 244)
+                var sent = 0
+                while (sent < bytes.size) {
+                    // Die Uhr bestätigt jeweils nach mindestens 4096 Bytes
+                    val stop = minOf(sent + (4096 + chunk - 1) / chunk * chunk, bytes.size)
+                    while (sent < stop) {
+                        val end = minOf(sent + chunk, stop)
+                        if (!write(data, bytes.copyOfRange(sent, end), BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)) error(BROKEN)
+                        sent = end
+                    }
+                    val answer = withTimeoutOrNull(20_000) { answers.receive() } ?: error("Die Uhr antwortet nicht mehr.")
+                    if (answer != "OK $sent") error(answer.removePrefix("ERR "))
+                    progress(sent.toFloat() / bytes.size)
                 }
-            }
-            if (started == null) error("An der Uhr wurde das Update nicht bestätigt.")
-            fast(true)
-            val chunk = minOf(mtu - 3, 244)
-            var sent = 0
-            while (sent < image.size) {
-                // Die Uhr bestätigt jeweils nach mindestens 4096 Bytes
-                val stop = minOf(sent + (4096 + chunk - 1) / chunk * chunk, image.size)
-                while (sent < stop) {
-                    val end = minOf(sent + chunk, stop)
-                    if (!write(data, image.copyOfRange(sent, end), BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)) error(BROKEN)
-                    sent = end
-                }
-                val answer = withTimeoutOrNull(20_000) { answers.receive() } ?: error("Die Uhr antwortet nicht mehr.")
-                if (answer != "OK $sent") error(answer.removePrefix("ERR "))
-                progress(sent.toFloat() / image.size)
-            }
-            command("END")
-            val answer = withTimeoutOrNull(30_000) { answers.receive() } ?: error("Die Uhr hat das Ende nicht bestätigt.")
-            if (answer != "DONE") error(answer.removePrefix("ERR "))
+            }.work()
         } finally {
             control = null
             fast(false)
         }
+    }
+
+    /** Überträgt eine geprüfte Firmware. Gegenstück: ota.cpp */
+    suspend fun update(image: ByteArray, waiting: () -> Unit, progress: (Float) -> Unit) = transfer("Update") {
+        // Die Uhr nimmt erst etwas an, wenn dort bestätigt wurde
+        val started = withTimeoutOrNull(120_000) {
+            while (true) {
+                command("BEGIN ${image.size}")
+                val answer = withTimeoutOrNull(15_000) { answers.receive() } ?: error("Die Uhr antwortet nicht. $RETRY (2)")
+                if (answer == "OK 0") break
+                if ("nicht offen" !in answer) error(answer.removePrefix("ERR "))
+                waiting()
+                delay(1500)
+            }
+        }
+        if (started == null) error("An der Uhr wurde das Update nicht bestätigt.")
+        push(image, progress)
+        command("END")
+        val answer = withTimeoutOrNull(30_000) { answers.receive() } ?: error("Die Uhr hat das Ende nicht bestätigt.")
+        if (answer != "DONE") error(answer.removePrefix("ERR "))
+    }
+
+    /** Bringt ein Hintergrundbild auf die Uhr; hat sie es schon, ist es gleich fertig. Gegenstück: background.cpp */
+    suspend fun picture(id: String, pixels: ByteArray, progress: (Float) -> Unit) = transfer("Bild") {
+        command("IMG $id ${pixels.size}")
+        val first = withTimeoutOrNull(15_000) { answers.receive() } ?: error("Die Uhr antwortet nicht. $RETRY (2)")
+        if (first == "DONE") return@transfer
+        if (first != "OK 0") error(first.removePrefix("ERR "))
+        push(pixels, progress)
+        command("END")
+        val answer = withTimeoutOrNull(30_000) { answers.receive() } ?: error("Die Uhr hat das Bild nicht bestätigt.")
+        if (answer != "DONE") error(answer.removePrefix("ERR "))
     }
 
     private val callback = object : BluetoothGattCallback() {

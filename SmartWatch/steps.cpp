@@ -100,13 +100,13 @@ void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
         int day = (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday;
         if (day != saved.day) { stepsReport(); saved.day = day; saved.steps = 0; dirty = true; }
         if (pending) {
-            bool before = saved.steps < STEP_GOAL;
+            bool before = saved.steps < settings.goal;
             saved.steps += pending;
             saved.unsent += pending;
             saved.lastStep = now;
             pending = 0;
             dirty = true;
-            if (before && saved.steps >= STEP_GOAL) uiGoalReached();
+            if (before && saved.steps >= settings.goal) uiGoalReached();
         }
         if (saved.unsent && bleConnected() && (!sentAt || millis() - sentAt > 600000)) { stepsReport(); sentAt = millis(); dirty = true; }
     }

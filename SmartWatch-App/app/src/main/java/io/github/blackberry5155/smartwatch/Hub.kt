@@ -55,6 +55,8 @@ object Hub : BleLink.Events {
     lateinit var outbox: Outbox; private set
     lateinit var messages: Messages; private set
     lateinit var assistant: Assistant; private set
+    lateinit var pictures: Pictures; private set
+    lateinit var custom: Customizer; private set
     private lateinit var beacon: Beacon
     private var timer: Job? = null
     private var resting: Job? = null
@@ -72,6 +74,12 @@ object Hub : BleLink.Events {
         messages = Messages(app, settings, ble::send)
         outbox = Outbox(app, settings, messages, contacts) { ble.ready && normal && ble.sendNow(it) }
         assistant = Assistant(app, scope, ble)
+        pictures = Pictures(app)
+        custom = Customizer(settings, scope, pictures, object : Customizer.Link {
+            override val ready get() = ble.ready && normal
+            override fun send(line: String) = ble.sendNow(line)
+            override suspend fun picture(id: String, pixels: ByteArray, progress: (Float) -> Unit) = withContext(Dispatchers.Default) { ble.picture(id, pixels, progress) }
+        })
         watch.value = WatchState(settings.getString("address", null), steps = loadSteps())
     }
 
@@ -91,6 +99,7 @@ object Hub : BleLink.Events {
     fun pair(address: String?) {
         watch.value.address?.let(ble::forget)
         settings.edit().putString("address", address).apply()
+        custom.forget()
         watch.value = WatchState(address, steps = watch.value.steps, trust = if (address == null) Trust.OK else Trust.CODE)
         if (address == null) ble.disconnect() else { WatchService.start(context); ble.pair(address) }
     }
@@ -136,6 +145,7 @@ object Hub : BleLink.Events {
             "status" -> if (j.has("bat")) watch.value = watch.value.copy(battery = j.getInt("bat"))
             "notify" -> if (action == "REPLY") messages.reply(j.getLong("id"), j.getString("msg")) else messages.dismiss(j.getLong("id"))
             "send" -> outbox.add(j.getLong("id"), j.getString("app"), j.getString("name"), j.getString("msg"))
+            "config" -> custom.report(j)
             "contacts" -> contacts.lines().forEach(ble::send)
             "call" -> calls.act(action)
             "music" -> music.act(action)

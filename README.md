@@ -12,13 +12,14 @@ Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, da
 - **Gemini:** Frage sprechen oder tippen, die Antwort steht auf der Uhr. Läuft über die Gemini-App am Handy, ohne API-Schlüssel
 - **Navigation:** Abbiegehinweise aus Google Maps und eine Karte von OpenStreetMap
 - **Alltag:** Schritte, Tempo, Musik, Wetter, Stoppuhr, Timer und Handysuche
+- **Anpassen:** Zifferblatt, eigenes Hintergrundbild, Farben, Anzeigen und Schnellantworten in der App wählen
 - **Updates:** Uhr und App holen neue Versionen von GitHub, die Uhr nimmt auch eine eigene `.bin`-Datei
 - **Schlaf:** Bei dunklem Display schläft die Uhr und schaut alle 5 Minuten nach Nachrichten
 
 ## Was du brauchst
 - Waveshare ESP32-S3-Touch-AMOLED-2.06
 - Android-Handy ab Version 13
-- microSD-Karte für Kontakte, Einstellungen und Karten
+- microSD-Karte für Kontakte, Einstellungen, Hintergrundbilder und Karten
 - Vibrationsmotor an den Lötpunkten P1/P2, wenn die Uhr vibrieren soll
 
 ## Einrichten
@@ -49,7 +50,7 @@ Danach gehen Updates kabellos über die App.
 2. In der App **Uhr suchen** antippen und **Bangle.js xxxx** wählen.
 3. Die 6 Ziffern, die die Uhr zeigt, innert 30 Sekunden am Handy eingeben.
 
-![Die App: Übersicht, Update und Koppeln](docs/app.png)
+![Die App: Übersicht, Anpassen und Update](docs/app.png)
 
 ## Bedienen
 | Aktion | So geht es |

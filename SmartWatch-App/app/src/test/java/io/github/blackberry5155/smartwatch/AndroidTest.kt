@@ -168,7 +168,8 @@ class AndroidTest {
         phone("IDLE")
         assertEquals(listOf(true, true, false, false), rings)
     }
-    private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle, phone: Firmware.State = Firmware.State.Idle) {
+    private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle, phone: Firmware.State = Firmware.State.Idle,
+                     look: Customizer.State = Customizer.State(Look()), photo: Bitmap? = null, change: ((Look) -> Look) -> Unit = {}, then: () -> Unit = {}) {
         fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
         val steps = listOf(s("Bluetooth", true), s("Zugriff auf Mitteilungen", ok, true), s("Bedienungshilfe", ok, true), s("Kontakte", true))
         val box = if (!ok) emptyList() else listOf(Outbox.Item(1, ChatApp.WHATSAPP, "Anna Müller", "Ich bin in zehn Minuten da, fangt schon mal an", 0, Outbox.Status.WAITING, "wartet: Handy entsperren"),
@@ -177,14 +178,16 @@ class AndroidTest {
         compose.setContent {
             SmartWatchTheme(dark) {
                 Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}),
+                    LookPage(watch, look, emptyList(), { Pictures(app).bitmap(it) }, change, {}, {}, photo, {}, {}),
                     UpdatePage(watch, state, releases, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
                     SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}), tab)
             }
         }
         if (state is Firmware.State.Busy || phone is Firmware.State.Busy) compose.mainClock.autoAdvance = false
+        then()
         val dir = File(System.getProperty("java.io.tmpdir"), "smartwatch-bilder").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { 
-            val view = compose.activity.window.decorView
+            val view = (if (photo != null) org.robolectric.shadows.ShadowDialog.getLatestDialog().window else compose.activity.window)!!.decorView
             compose.runOnUiThread { Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { b -> view.draw(android.graphics.Canvas(b)) } }
                 .compress(Bitmap.CompressFormat.PNG, 90, it)
         }
@@ -196,8 +199,98 @@ class AndroidTest {
     @Test fun fremd() { page("fremd", 0, false, connected.copy(connected = false, trust = Trust.LOST), true); compose.onNodeWithText("Neu koppeln").assertIsEnabled() }
     @Test fun code() { page("code", 0, true, connected.copy(connected = false, trust = Trust.CODE), true, Firmware.State.Busy("", null)) }
     @Test fun suche() { page("suche", 0, true, WatchState(), false) }
-    @Test fun update() { page("update", 1, true, connected, true); compose.onNodeWithText("Version 2.1.0 installieren").assertIsEnabled(); compose.onNodeWithText("Anzeigen").performClick(); compose.onNodeWithText("2027-01-10").assertExists() }
-    @Test fun appLaden() { page("app-laden", 1, true, connected, true, phone = Firmware.State.Busy("Die App wird geladen", 0.42f)) }
-    @Test fun laden() { page("laden", 1, false, connected, true, Firmware.State.Busy("Wird auf die Uhr übertragen", 0.42f)) }
-    @Test fun einstellungen() { page("einstellungen", 2, false, connected, false) }
+    @Test fun update() { page("update", 2, true, connected, true); compose.onNodeWithText("Version 2.1.0 installieren").assertIsEnabled(); compose.onNodeWithText("Anzeigen").performClick(); compose.onNodeWithText("2027-01-10").assertExists() }
+    @Test fun appLaden() { page("app-laden", 2, true, connected, true, phone = Firmware.State.Busy("Die App wird geladen", 0.42f)) }
+    @Test fun laden() { page("laden", 2, false, connected, true, Firmware.State.Busy("Wird auf die Uhr übertragen", 0.42f)) }
+    @Test fun einstellungen() { page("einstellungen", 3, false, connected, false) }
+
+    // ---------- Anpassen ----------
+    private val fresh get() = connected.copy(firmware = "2.3.0")
+    @Test fun anpassen() {
+        var look = Look(bg = "d0000001")
+        page("anpassen", 1, true, fresh, true, look = Customizer.State(look), change = { look = it(look) }) {
+            compose.onNodeWithText("Digital").performClick(); assertEquals(Look.DIGITAL, look.face)
+            compose.onNodeWithContentDescription("Bild 2").performScrollTo().performClick(); assertEquals("d0000002", look.bg)
+            compose.onNodeWithText("Wetter").performScrollTo().performClick(); assertFalse(look.weather)
+            compose.onNodeWithText("Neue Antwort").performScrollTo().performTextInput("Komme später 🙂")
+            compose.onNodeWithText("Emojis kann die Uhr nicht anzeigen.").assertExists()
+            compose.onNodeWithText("Hinzufügen").performScrollTo().performClick(); assertEquals("Komme später", look.replies.last())
+            compose.onNodeWithContentDescription("Nein löschen").performScrollTo().performClick(); assertFalse("Nein" in look.replies)
+            compose.onNodeWithText("Zeiger").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Farbe #FF3040").performScrollTo().performClick(); assertEquals(0xFF3040, look.hands)
+            compose.onNodeWithContentDescription("Schrittziel").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(12340f) }
+            assertEquals(12500, look.goal)
+            compose.onNodeWithText("Hintergrund").performScrollTo()
+        }
+    }
+    @Test fun farben() = page("farben", 1, false, fresh.copy(connected = false, asleep = true), true, look = Customizer.State(Look(Look.SIMPLE, 0xFF4F9A, 0xFFC62E, 0xFFFFFF, "d0000003"), true)) {
+        compose.onNodeWithText("Wird übernommen, sobald die Uhr wach ist.").assertIsDisplayed()
+        compose.onNodeWithText("Ringe und Rahmen").performScrollTo().performClick()
+        compose.onNodeWithText("Farben").performScrollTo()
+    }
+    @Test fun antworten() = page("antworten", 1, true, fresh, true) { compose.onNodeWithText("Vibration").performScrollTo() }
+    @Test fun digital() = page("digital", 1, true, fresh, true, look = Customizer.State(Look(Look.DIGITAL, 0xFFFFFF, bg = "d0000005"), true, 0.4f)) { compose.onNodeWithText("Digitalzeit").assertDoesNotExist() }
+    @Test fun alteFirmware() = page("alte-firmware", 1, true, connected.copy(firmware = "2.2.0"), true) { compose.onNodeWithText("Uhr aktualisieren").performClick(); compose.onNodeWithText("Software der Uhr").assertIsDisplayed() }
+    @Test fun ausschnitt() {
+        page("ausschnitt", 1, true, fresh, true, photo = Pictures(app).bitmap("d0000002")) { compose.onNodeWithText("Als Hintergrund verwenden").assertIsDisplayed() }
+        val cut = Cut(4000, 1000)
+        fun near(l: Float, t: Float, r: Float, b: Float) = cut.area.let { assertEquals(l, it.left, 1f); assertEquals(t, it.top, 1f); assertEquals(r, it.right, 1f); assertEquals(b, it.bottom, 1f) }
+        near(1591.6f, 0f, 2408.4f, 1000f)
+        cut.move(9f, 9f, 1f); near(0f, 0f, 816.7f, 1000f)
+        cut.move(-99f, -99f, 2f); near(3591.6f, 500f, 4000f, 1000f)
+        cut.move(0f, 0f, 0.01f); near(3183.3f, 0f, 4000f, 1000f)
+    }
+    @Test fun `Bilder haben das Format der Uhr`() {
+        val pictures = Pictures(app)
+        for (id in Pictures.DESIGNS.keys) assertEquals(410 * 502 * 2, pictures.pixels(id).size)
+        val red = Bitmap.createBitmap(410, 502, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF0000.toInt()) }
+        assertEquals(listOf(0xF8, 0x00), Pictures.raw(red).take(2).map { it.toInt() and 255 })
+        val a = pictures.add(red, android.graphics.RectF(0f, 0f, 205f, 251f))
+        assertTrue(a.matches(Regex("[0-9a-f]{8}"))); assertEquals(listOf(a), pictures.own())
+        assertEquals("gleiches Bild, gleicher Name", a, pictures.add(red, android.graphics.RectF(0f, 0f, 410f, 502f)))
+        assertTrue(Pictures.raw(red).contentEquals(pictures.pixels(a)))
+        assertNull(pictures.bitmap("../../x"))
+        pictures.remove(a); assertTrue(pictures.own().isEmpty())
+        assertThrows(Problem::class.java) { pictures.pixels(a) }
+    }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun `Neue Werte gehen zur Uhr oder warten auf sie`() {
+        val store = app.getSharedPreferences("t", 0)
+        val link = object : Customizer.Link {
+            override var ready = true
+            val lines = mutableListOf<String>(); val pictures = mutableListOf<String>(); var problem: String? = null; var lost = false
+            override fun send(line: String) = ready.also { if (it) lines += line }
+            override suspend fun picture(id: String, pixels: ByteArray, progress: (Float) -> Unit) {
+                if (lost) ready = false
+                problem?.let { throw IllegalStateException(it) }
+                pictures += id; assertEquals(411640, pixels.size)
+            }
+        }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
+        fun idle() { repeat(100) { Thread.sleep(10); shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(10)) } }
+        val custom = Customizer(store, scope, Pictures(app), link)
+        custom.change { it.copy(face = 1) }; assertTrue("noch nichts bekannt", link.lines.isEmpty())
+        custom.report(org.json.JSONObject("""{"t":"config","face":2,"hands":"FF7A00","goal":8000,"bg":"","replies":"Ja\nBin da"}"""))
+        assertEquals(2, custom.state.value.look!!.face); assertEquals(0xFF7A00, custom.state.value.look!!.hands); assertEquals(listOf("Ja", "Bin da"), custom.state.value.look!!.replies)
+        assertTrue(link.lines.single().contains("\"t\":\"images\"")); link.lines.clear()
+        custom.change { it.copy(goal = 9000, replies = it.replies + "Grüsse") }; idle()
+        assertEquals(1, link.lines.size); assertTrue(link.lines[0], "\"goal\":9000" in link.lines[0] && "\"replies\":\"Ja\\nBin da\\nGr\\u00fcsse\"" in link.lines[0] && "face" !in link.lines[0])
+        assertFalse(custom.state.value.waiting); link.lines.clear()
+        // Bild zuerst
+        custom.change { it.copy(bg = "d0000004") }; idle()
+        assertEquals(listOf("d0000004"), link.pictures); assertTrue(link.lines.single().contains("\"bg\":\"d0000004\"")); link.lines.clear()
+        // Die Uhr lehnt ab: altes Bild bleibt, der Rest geht trotzdem
+        link.problem = "Keine SD-Karte"
+        custom.change { it.copy(bg = "d0000005", dim = 50) }; idle()
+        assertEquals("d0000004", custom.state.value.look!!.bg); assertEquals("Keine SD-Karte", custom.state.value.error); assertTrue("\"dim\":50" in link.lines.single() && "bg" !in link.lines.single()); link.lines.clear()
+        // Verbindung bricht ab: später weiter, auch nach einem Neustart der App
+        link.lost = true
+        custom.change { it.copy(bg = "d0000006") }; idle(); custom.change { it.copy(mph = true) }; idle()
+        assertTrue(custom.state.value.waiting); assertTrue(link.lines.isEmpty()); assertEquals("d0000006", custom.state.value.look!!.bg)
+        link.lost = false; link.problem = null; link.ready = true
+        val again = Customizer(store, scope, Pictures(app), link)
+        assertTrue(again.state.value.look!!.mph)
+        again.report(org.json.JSONObject("""{"t":"config","face":0,"mph":false,"bg":"d0000004"}""")); idle()
+        assertEquals("d0000006", link.pictures.last()); assertTrue("\"mph\":true" in link.lines.last()); assertFalse(again.state.value.waiting); assertEquals(0, again.state.value.look!!.face)
+    }
 }
