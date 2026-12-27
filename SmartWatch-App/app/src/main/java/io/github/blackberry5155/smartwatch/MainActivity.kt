@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         WatchService.start(this)
+        Hub.ble.hurry()                          // wer die App öffnet, will die Uhr jetzt sehen
         refresh()
     }
     override fun onStop() { stopSearch(); super.onStop() }

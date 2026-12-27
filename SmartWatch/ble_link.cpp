@@ -37,6 +37,7 @@ static char deviceName[20];
 static StreamBufferHandle_t rxStream = nullptr;
 static SemaphoreHandle_t txLock;
 static std::deque<std::string> txQueue;
+static size_t txSent = 0;                         // so viel von der ersten Zeile ist schon draussen
 static volatile bool running = false, synced = false, stopping = false, restartAdvertising = false, greet = false;
 bool uiTest = false, bleShortVisit = false;
 static volatile bool secured = false;             // verschlüsselt und mit Code gekoppelt; vorher geht keine Zeile hin oder her
@@ -122,7 +123,7 @@ static int onWrite(uint16_t handle, uint16_t, ble_gatt_access_ctxt *c, void *wha
     static uint8_t data[512];                     // läuft nur im Bluetooth-Task
     uint16_t n = 0;
     if (ble_hs_mbuf_to_flat(c->om, data, sizeof(data), &n)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
-    if (what == &UART_RX) xStreamBufferSend(rxStream, data, n, pdMS_TO_TICKS(100));
+    if (what == &UART_RX) xStreamBufferSend(rxStream, data, n, pdMS_TO_TICKS(1000));     // Puffer voll: Das Handy muss warten
     else if (what == &CTRL) otaControl(String((const char *)data, n));
     else otaData(data, n);
     return 0;
@@ -251,7 +252,7 @@ void bleSend(const String &json)
 bool bleIdle()
 {
     xSemaphoreTake(txLock, portMAX_DELAY);
-    bool empty = txQueue.empty();
+    bool empty = txQueue.empty();                 // eine Zeile bleibt darin, bis sie ganz gesendet ist
     xSemaphoreGive(txLock);
     return empty && !greet;
 }
@@ -304,6 +305,7 @@ bool bleEnd()
     connection = NONE;
     xSemaphoreTake(txLock, portMAX_DELAY);
     txQueue.clear();
+    txSent = 0;
     xSemaphoreGive(txLock);
     return true;
 }
@@ -332,6 +334,24 @@ void bleOtaReport(const String &s) { notify(ctrlHandle, s.c_str(), s.length()); 
 
 void bleHello() { greet = true; }
 
+// So viel, wie gerade in die Puffer passt; der Rest kommt beim nächsten Mal. Hält nie auf
+static void sendLines()
+{
+    uint16_t c = connection;
+    size_t size = constrain((c != NONE ? ble_att_mtu(c) : 23) - 3, 20, 244);
+    xSemaphoreTake(txLock, portMAX_DELAY);
+    if (c == NONE) { txQueue.clear(); txSent = 0; }
+    for (int packets = 0; !txQueue.empty() && packets < 6;) {
+        std::string &line = txQueue.front();
+        size_t n = std::min(size, line.size() - txSent);
+        if (!notify(txHandle, line.data() + txSent, n)) break;       // Puffer voll
+        packets++;
+        txSent += n;
+        if (txSent >= line.size()) { txQueue.pop_front(); txSent = 0; }
+    }
+    xSemaphoreGive(txLock);
+}
+
 void blePoll(void (*handler)(const std::string &))
 {
     static std::string line;
@@ -355,19 +375,16 @@ void blePoll(void (*handler)(const std::string &))
     if (restartAdvertising) { restartAdvertising = false; delay(200); advertise(); }
     if (greet) {
         greet = false;
-        delay(200);
         state.phoneApp = false;                   // bis sich die App meldet
-        bleSend(String("{\"t\":\"ver\",\"fw\":\"2v20\",\"hw\":\"SMARTWATCH\",\"app\":\"") + FW_VERSION + "\"" +
-                (bleShortVisit ? ",\"sleep\":true}" : "}"));
+        std::string hello = std::string("{\"t\":\"ver\",\"fw\":\"2v20\",\"hw\":\"SMARTWATCH\",\"app\":\"") + FW_VERSION + "\"" +
+                            (bleShortVisit ? ",\"sleep\":true}" : "}") + "\r\n";
+        xSemaphoreTake(txLock, portMAX_DELAY);    // vor allem anderen und auch bei voller Schlange: Sonst hält die App uns für schlafend
+        size_t first = txSent ? 1 : 0;            // eine angefangene Zeile geht zu Ende
+        for (size_t i = txQueue.size(); i-- > first;)             // eine ältere Begrüssung käme sonst danach und gälte
+            if (!txQueue[i].compare(0, 10, "{\"t\":\"ver\"")) txQueue.erase(txQueue.begin() + i);
+        txQueue.insert(txQueue.begin() + first, hello);
+        xSemaphoreGive(txLock);
         if (state.battery >= 0) bleSend("{\"t\":\"status\",\"bat\":" + String(state.battery) + "}");
     }
-    std::string out;
-    xSemaphoreTake(txLock, portMAX_DELAY);
-    if (!txQueue.empty()) { out = txQueue.front(); txQueue.pop_front(); }
-    xSemaphoreGive(txLock);
-    for (size_t pos = 0; connection != NONE && pos < out.size(); pos += 20) {
-        std::string part = out.substr(pos, 20);
-        for (int i = 0; i < 100 && !notify(txHandle, part.data(), part.size()); i++) delay(10);   // Puffer voll: warten
-        delay(10);
-    }
+    sendLines();
 }

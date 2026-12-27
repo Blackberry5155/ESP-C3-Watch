@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +61,8 @@ object Hub : BleLink.Events {
     private lateinit var beacon: Beacon
     private var timer: Job? = null
     private var resting: Job? = null
+    private var greeted: Job? = null              // was nach der Begrüssung läuft, endet mit der Verbindung
+    private var contactsAt = 0L
 
     fun start(app: Application) {
         context = app
@@ -117,6 +120,7 @@ object Hub : BleLink.Events {
     override fun onLost() {
         scope.launch {
             normal = false
+            greeted?.cancel()
             timer?.cancel()
             gps.power(false)
             finder.ring(false)
@@ -137,8 +141,7 @@ object Hub : BleLink.Events {
         when (type) {
             "nap" -> {
                 Log.add("Uhr: schläft")
-                sleeps(true)
-                ble.rest()
+                sleeps(true)                     // danach meldet BleLink die Trennung
                 if (calls.ringing) ringing(true)
             }
             "ver" -> greet(j.optString("app").ifEmpty { null }, j.optBoolean("sleep"))
@@ -164,16 +167,21 @@ object Hub : BleLink.Events {
         // Zwei Kontrollen verpasst: Die Uhr ist wohl nicht mehr in der Nähe
         if (on) resting = scope.launch { delay(12 * 60_000); watch.value = watch.value.copy(asleep = false) }
     }
-    private suspend fun greet(firmware: String?, sleeping: Boolean) {
+    private fun greet(firmware: String?, sleeping: Boolean) {
         Log.add("Uhr: Firmware ${firmware ?: "alt"}${if (sleeping) ", kurze Kontrolle" else ""}")
         ble.send("setTime(${System.currentTimeMillis() / 1000})\n")
         watch.value = watch.value.copy(firmware = firmware ?: "")
         sleeps(sleeping)
         calls.report()
         messages.flush()
+        greeted?.cancel()
         if (sleeping) return
         normal = true
-        withContext(Dispatchers.IO) { contacts.load() }
+        greeted = scope.launch { sync() }
+    }
+    private suspend fun sync() {
+        // Alle Kontakte zu lesen dauert; die Uhr verbindet sich oft
+        if (contacts.all.isEmpty() || SystemClock.elapsedRealtime() - contactsAt > 15 * 60_000) loadContacts()
         hello()
         ble.send(Protocol.line("is_gps_active"))
         music.report(true)
@@ -190,11 +198,12 @@ object Hub : BleLink.Events {
         }
     }
 
+    private suspend fun loadContacts() { withContext(Dispatchers.IO) { contacts.load() }; contactsAt = SystemClock.elapsedRealtime() }
     private fun hello() = ble.send(Protocol.line("hello", "contacts" to contacts.revision))
     /** Neue Kontakte oder gerade erteilte Berechtigung: Die Uhr holt die Liste, wenn sich etwas geändert hat. */
     suspend fun refreshContacts() {
         val before = contacts.revision
-        withContext(Dispatchers.IO) { contacts.load() }
+        loadContacts()
         if (normal && contacts.revision != before) hello()
     }
 
