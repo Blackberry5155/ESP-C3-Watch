@@ -12,7 +12,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.1.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.2.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
@@ -58,7 +58,12 @@ bool bleEnd();                                // trennen und Funk ganz ausschalt
 bool bleIdle();                               // nichts mehr zu senden
 void bleHello();                              // meldet sich beim Handy noch einmal an, z. B. nach der kurzen Kontrolle
 void bleOtaReport(const String &s);
-bool bleConnected();
+bool bleConnected();                          // verbunden, gekoppelt und verschlüsselt
+int  bleBonds();                              // Anzahl gekoppelter Geräte; -1 = Bluetooth ist aus
+void bleSetPairing(bool open);                // ein weiteres Gerät darf sich koppeln; das erste darf es immer
+int  blePairCode();                           // diesen Code am Handy eingeben; -1 = gerade keine Kopplung
+void blePairCancel();                         // Kopplung abbrechen
+void bleForgetAll();                          // alle Kopplungen löschen
 extern bool uiTest;                           // Testbetrieb (diag.cpp): nichts mit dem Handy austauschen
 void bleSend(const String &json);             // eine Zeile an das Handy
 uint32_t bleVoiceChunk();                     // so viele Bytes passen in ein Tonpaket

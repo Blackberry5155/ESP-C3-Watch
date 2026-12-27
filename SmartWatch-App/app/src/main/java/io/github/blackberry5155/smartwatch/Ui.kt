@@ -45,7 +45,7 @@ private val Light = lightColorScheme(
 data class AppSwitch(val pkg: String, val name: String, val on: Boolean)
 class WatchPage(
     val watch: WatchState, val steps: List<Step>, val found: List<Found>?, val outbox: List<Outbox.Item>, val gadgetbridge: Boolean,
-    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit
+    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit
 )
 class UpdatePage(
     val watch: WatchState, val state: Firmware.State, val releases: Result<List<Firmware.Release>>?, val reload: () -> Unit,
@@ -92,6 +92,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
 @Composable private fun Watch(p: WatchPage, openSettings: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     if (p.watch.address == null) return Search(p)
+    if (p.watch.trust != Trust.OK) Pairing(p)
     Card {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(10.dp).background(if (p.watch.awake) colors.primary else colors.outline, CircleShape))
@@ -126,6 +127,35 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
                 }
                 if (item.status != Outbox.Status.SENDING) TextButton({ p.remove(item.id) }, Modifier.heightIn(min = 48.dp)) { Text("Löschen") }
             }
+        }
+    }
+}
+
+@Composable private fun Pairing(p: WatchPage) = Card {
+    val error = MaterialTheme.colorScheme.error
+    val steps = "Öffne an der Uhr „Mehr“, dann „Handy koppeln“. Tippe danach hier auf Koppeln und gib den Code ein, den die Uhr zeigt."
+    when (p.watch.trust) {
+        Trust.OLD -> {
+            Title("Verbindung ist ungeschützt")
+            Small("Die Firmware der Uhr ist älter als 2.2.0. Wer in der Nähe ist, könnte mitlesen. Aktualisiere die Uhr auf der Seite Update.", error)
+        }
+        Trust.CODE -> {
+            Title("Koppeln")
+            Small("Android fragt gleich nach einem Code. Gib die 6 Ziffern von der Uhr ein, innert 30 Sekunden. Kommt keine Frage, schau in die Benachrichtigungen.")
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        Trust.PAIR -> { Title("Uhr koppeln"); Small(steps); Big("Koppeln", click = p.pair) }
+        Trust.FAILED -> {
+            Title("Koppeln hat nicht geklappt")
+            Small(steps)
+            Small("Klappt es wieder nicht: Entferne „Bangle.js“ in den Bluetooth-Einstellungen von Android und versuche es noch einmal.")
+            Big("Nochmal koppeln", click = p.pair)
+        }
+        else -> {
+            Title("Die Uhr weist sich nicht aus")
+            Small("Die App sendet darum nichts. Das passiert, wenn die Kopplung an der Uhr gelöscht oder eine ältere Firmware aufgespielt wurde. Es könnte auch ein fremdes Gerät sein, das sich als deine Uhr ausgibt.", error)
+            Small("Ist es deine Uhr? $steps")
+            Big("Neu koppeln", click = p.pair)
         }
     }
 }

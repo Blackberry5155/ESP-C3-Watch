@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
             var quiet by remember { mutableStateOf(Hub.settings.getBoolean("dnd", true)) }
             SmartWatchTheme {
                 Main(
-                    WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove),
+                    WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove, Hub::pairAgain),
                     UpdatePage(watch, firmware, releases?.map { it.watch }, ::load, { r -> Firmware.install(r.version) { Firmware.download(r, progress = it) } },
                         { file.launch(arrayOf("*/*")) }, Firmware::cancel, { Firmware.state.value = Firmware.State.Idle },
                         AppPage(BuildConfig.VERSION_NAME, update, releases?.getOrNull()?.app, { AppUpdate.install(this, it) }, { AppUpdate.cancel(this) },

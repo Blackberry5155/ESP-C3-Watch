@@ -33,7 +33,8 @@ object Log {
 
 data class WatchState(
     val address: String? = null, val connected: Boolean = false, val battery: Int = -1, val firmware: String? = null,
-    val steps: Map<String, Int> = emptyMap(), val finding: Boolean = false, val asleep: Boolean = false
+    val steps: Map<String, Int> = emptyMap(), val finding: Boolean = false, val asleep: Boolean = false,
+    val trust: Trust = Trust.OK
 ) {
     val awake get() = connected && !asleep
 }
@@ -61,7 +62,7 @@ object Hub : BleLink.Events {
     fun start(app: Application) {
         context = app
         settings = app.getSharedPreferences("app", Context.MODE_PRIVATE)
-        ble = BleLink(app, CoroutineScope(SupervisorJob() + Dispatchers.Default), this)
+        ble = BleLink(app, CoroutineScope(SupervisorJob() + Dispatchers.Default), WatchKeys(settings), this)
         contacts = Contacts(app)
         calls = Calls(app, ble::send, ::ringing)
         beacon = Beacon(app)
@@ -86,10 +87,19 @@ object Hub : BleLink.Events {
         ble.hurry()
     }
 
+    /** Eine andere Uhr wählen, null: keine. */
     fun pair(address: String?) {
+        watch.value.address?.let(ble::forget)
         settings.edit().putString("address", address).apply()
-        watch.value = WatchState(address, steps = watch.value.steps)
-        if (address == null) ble.disconnect() else WatchService.start(context)
+        watch.value = WatchState(address, steps = watch.value.steps, trust = if (address == null) Trust.OK else Trust.CODE)
+        if (address == null) ble.disconnect() else { WatchService.start(context); ble.pair(address) }
+    }
+    /** Dieselbe Uhr neu koppeln. */
+    fun pairAgain() {
+        val address = watch.value.address ?: return
+        watch.value = watch.value.copy(trust = Trust.CODE)
+        WatchService.start(context)
+        ble.pair(address)
     }
 
     fun toast(text: String) = Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
@@ -105,6 +115,7 @@ object Hub : BleLink.Events {
             watch.value = watch.value.copy(connected = false, finding = false)
         }
     }
+    override fun onTrust(trust: Trust) { scope.launch { watch.value = watch.value.copy(trust = trust) } }
     override fun onVoice(packet: ByteArray) { scope.launch { assistant.packet(packet) } }
     override fun onLine(line: String) {
         val json = runCatching { JSONObject(line) }.getOrNull() ?: return Log.add("Uhr: unlesbare Zeile")

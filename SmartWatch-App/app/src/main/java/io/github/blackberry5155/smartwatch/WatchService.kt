@@ -40,7 +40,7 @@ class WatchService : Service() {
         Hub.calls.start()
         Hub.music.start()
         status = Hub.scope.launch {
-            Hub.watch.map { it.awake to it.asleep }.distinctUntilChanged().collect { getSystemService(NotificationManager::class.java).notify(1, notification()) }
+            Hub.watch.map { Triple(it.awake, it.asleep, it.trust) }.distinctUntilChanged().collect { getSystemService(NotificationManager::class.java).notify(1, notification()) }
         }
     }
     override fun onDestroy() {
@@ -62,7 +62,7 @@ class WatchService : Service() {
         if (started.isFailure) { Log.add("Dienst: ${started.exceptionOrNull()?.javaClass?.simpleName}"); stopSelf(); return START_NOT_STICKY }
         val address = Hub.watch.value.address
         if (address == null) { stopSelf(); return START_NOT_STICKY }
-        if (address != connectedTo) { connectedTo = address; Hub.ble.connect(address) }
+        if (address != connectedTo) { connectedTo = address; if (Hub.watch.value.trust != Trust.CODE) Hub.ble.connect(address) }
         return START_STICKY
     }
 
@@ -70,7 +70,7 @@ class WatchService : Service() {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("verbindung", "Verbindung zur Uhr", NotificationManager.IMPORTANCE_LOW))
         return Notification.Builder(this, "verbindung").setSmallIcon(R.drawable.ic_watch).setOngoing(true)
-            .setContentTitle(Hub.watch.value.run { if (awake) "Uhr verbunden" else if (asleep) "Uhr schläft" else "Warte auf die Uhr" })
+            .setContentTitle(Hub.watch.value.run { if (trust == Trust.LOST) "Die Uhr ist nicht mehr gekoppelt" else if (trust == Trust.PAIR || trust == Trust.FAILED) "Uhr koppeln: hier tippen" else if (awake) "Uhr verbunden" else if (asleep) "Uhr schläft" else "Warte auf die Uhr" })
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
     }
 

@@ -30,12 +30,13 @@ void contactsLoad()
     if (SD_MMC.exists(BOOK) && p.begin("kontakte", true)) { revision = p.getString("stand"); p.end(); }
 }
 
+static String oneLine(String s) { s.replace('\n', ' '); s.replace('\r', ' '); return s; }    // sonst entstünde ein zweiter Eintrag
 bool contactSave(int app, const String &name)
 {
     if (!sdMount()) return false;
     File f = SD_MMC.open(WROTE, FILE_APPEND);
     if (!f) return false;
-    size_t n = f.printf("%d %s\n", app, name.c_str());
+    size_t n = f.printf("%d %s\n", app, oneLine(name).c_str());
     f.close();
     return n > 0;
 }
@@ -50,7 +51,7 @@ void contactsCheck(const String &phoneRevision)
 }
 void contactsReceive(int app, const String &name)
 {
-    if (app >= 0 && app < APP_COUNT && name.length() && incoming.size() < MAX_CONTACTS) incoming.push_back({ app, name });
+    if (app >= 0 && app < APP_COUNT && name.length() && incoming.size() < MAX_CONTACTS) incoming.push_back({ app, oneLine(name) });
 }
 void contactsFinish(const String &phoneRevision, size_t count)
 {

@@ -53,6 +53,7 @@ object Firmware {
         if (job?.isActive == true) return
         job = Hub.scope.launch {
             state.value = State.Busy("Datei wird geladen", null)
+            val unprotected = Hub.watch.value.trust == Trust.OLD
             state.value = try {
                 val image = withContext(Dispatchers.IO) { load { state.value = State.Busy("Datei wird geladen", it) } }
                 problem(image)?.let { throw Problem(it) }
@@ -63,7 +64,7 @@ object Firmware {
                 Hub.ble.update(image, {
                     state.value = State.Busy(if (Hub.watch.value.firmware.isNullOrEmpty()) "Öffne an der Uhr: Mehr, dann Update" else "Bitte an der Uhr bestätigen", null)
                 }) { state.value = State.Busy("Wird auf die Uhr übertragen", it) }
-                State.Done(true, "Fertig. Die Uhr startet neu.")
+                State.Done(true, "Fertig. Die Uhr startet neu." + if (unprotected) " Danach musst du sie einmal koppeln: Seite Uhr." else "")
             } catch (e: CancellationException) {
                 State.Done(false, "Abgebrochen. Auf der Uhr läuft weiter die bisherige Version.")
             } catch (e: Exception) {
@@ -74,7 +75,14 @@ object Firmware {
     }
     fun cancel() { job?.cancel() }
 
+    /** Nur Dateien aus den Releases dieses Repositorys, und nur mit Prüfsumme. */
+    fun checkSource(r: Release) {
+        if (!r.url.startsWith("https://github.com/$REPO/releases/download/") || r.sha256?.length != 64) throw Problem("Zu dieser Version fehlt die Prüfsumme von GitHub. Sie wird nicht installiert.")
+    }
+
     fun download(r: Release, max: Int = MAX, progress: (Float) -> Unit): ByteArray {
+        checkSource(r)
+        if (r.size !in 1..max) throw Problem("Die Datei auf GitHub ist zu gross.")
         val data = try {
             Http.open(r.url) { c ->
                 val out = java.io.ByteArrayOutputStream(r.size)
@@ -92,7 +100,7 @@ object Firmware {
             }
         } catch (e: java.io.IOException) { throw Problem("Das Herunterladen hat nicht geklappt. Hast du Internet?") }
         val sum = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
-        if (data.size != r.size || r.sha256 != null && !r.sha256.equals(sum, true)) throw Problem("Die Datei kam beschädigt an. Versuche es noch einmal.")
+        if (data.size != r.size || !sum.equals(r.sha256, true)) throw Problem("Die Datei kam beschädigt an. Versuche es noch einmal.")
         return data
     }
 }

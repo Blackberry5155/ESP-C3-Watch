@@ -816,6 +816,52 @@ void uiUpdateOffer(const String &version)         // das Handy möchte ein Updat
     uiWake();
 }
 
+// ---------- Handy koppeln ----------
+static const uint32_t PAIRING_TIME = 3 * 60000;   // so lange bleibt die Seite offen
+static lv_obj_t *pairOverlay = nullptr, *codeOverlay = nullptr;
+static uint32_t pairAt = 0;
+static void onForgetAll(lv_event_t *) { bleForgetAll(); uiAlert("Handy koppeln", "Alle Kopplungen sind gelöscht. Zum Verbinden neu koppeln."); }
+static void onPair(lv_event_t *)
+{
+    lv_obj_t *o = openOverlay("Handy koppeln");
+    wrapped(o, "In der SmartWatch-App am Handy auf Koppeln tippen. Den Code zeigt dann die Uhr.");
+    int n = bleBonds();
+    if (n > 0) wrapped(o, (String("Gekoppelte Geräte: ") + n).c_str(), &font_de_20, 0xBBBBBB);
+    button(o, "Beenden", onClose, nullptr, 320, 0x1F5FAF);
+    if (n > 0) button(o, "Alle Kopplungen löschen", onForgetAll, nullptr, 320, 0x6B1F1F);
+    pairOverlay = overlay;
+    pairAt = millis();
+}
+static void updatePairing()                       // aus tick()
+{
+    static int shown = -1;
+    int code = blePairCode();
+    if (code != shown && (code < 0 || (screenOn && !ringing && !otaOverlay))) {
+        shown = code;
+        if (code >= 0) {
+            char text[8];
+            snprintf(text, sizeof(text), "%03d %03d", code / 1000, code % 1000);
+            lv_obj_t *o = openOverlay("Code");
+            label(o, text, &font_de_28, CYAN);
+            wrapped(o, "Diesen Code am Handy eingeben. Nur wenn du selbst gerade koppelst.");
+            button(o, "Abbrechen", onClose, nullptr, 320, 0x6B1F1F);
+            codeOverlay = overlay;
+            pairAt = millis();
+            vibrate(VIB_SHORT);
+        } else if (codeOverlay && overlay == codeOverlay) {
+            closeOverlay();
+            if (bleConnected()) uiAlert("Gekoppelt", "Das Handy ist sicher verbunden.");
+            else uiAlert("Nicht gekoppelt", "Der Code war falsch oder kam zu spät. Am Handy noch einmal auf Koppeln tippen.");
+        }
+    }
+    if (pairOverlay && overlay != pairOverlay && !(codeOverlay && overlay == codeOverlay)) pairOverlay = nullptr;
+    if (codeOverlay && overlay != codeOverlay) { codeOverlay = nullptr; if (code >= 0) blePairCancel(); }
+    bool open = pairOverlay || codeOverlay;
+    if (open && (!screenOn || millis() - pairAt > PAIRING_TIME)) { closeOverlay(); pairOverlay = codeOverlay = nullptr; open = false; }
+    if (open) uiWake();
+    bleSetPairing(open);
+}
+
 // ---------- Zifferblatt: Sportuhr mit Digitalfenstern, Zeiger darüber ----------
 static lv_obj_t *line(lv_obj_t *parent, lv_point_t *pts, int width, uint32_t color)
 {
@@ -1227,6 +1273,7 @@ static void tick(lv_timer_t *)
     static uint32_t lastSecond = 0;
     updateSpeed();
     updateRecorder();
+    updatePairing();
     updateTopBar();
     int timeout = settings.saver ? min(settings.timeout, 10) : settings.timeout;
     if (otaOverlay) {                                       // Update-Modus: wach bleiben
@@ -1419,6 +1466,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     p = page(tiles[T_MORE], "Mehr");
     wrapped(p, (String("Version ") + FW_VERSION).c_str());
     wifiLabel = wrapped(p, "", &font_de_20, 0xBBBBBB);
+    button(p, LV_SYMBOL_BLUETOOTH " Handy koppeln", onPair, nullptr, 340);
     button(p, LV_SYMBOL_WIFI " WLAN verbinden", onWifi, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über WLAN", onFiles, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über Hotspot", onFiles, (void *)1, 340);
