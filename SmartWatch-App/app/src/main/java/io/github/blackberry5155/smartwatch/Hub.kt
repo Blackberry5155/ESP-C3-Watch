@@ -1,0 +1,195 @@
+package io.github.blackberry5155.smartwatch
+
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Hub.start(this)
+    }
+}
+
+/** Protokoll zur Fehlersuche. Nur Technik: keine Namen, keine Texte. Bleibt auf dem Handy, bis man es selbst teilt. */
+object Log {
+    private val time = DateTimeFormatter.ofPattern("HH:mm:ss")
+    private val lines = ArrayDeque<String>()
+    @Synchronized fun add(text: String) {
+        android.util.Log.i("SmartWatch", text)
+        lines.addLast(LocalTime.now().format(time) + " " + text)
+        while (lines.size > 400) lines.removeFirst()
+    }
+    @Synchronized fun text() = lines.joinToString("\n")
+}
+
+data class WatchState(
+    val address: String? = null, val connected: Boolean = false, val battery: Int = -1, val firmware: String? = null,
+    val steps: Map<String, Int> = emptyMap(), val finding: Boolean = false, val asleep: Boolean = false
+) {
+    val awake get() = connected && !asleep
+}
+
+/** Verbindet die Uhr mit allem, was das Handy kann. Läuft auf dem Haupt-Thread. */
+object Hub : BleLink.Events {
+    lateinit var context: Context; private set
+    lateinit var settings: SharedPreferences; private set
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val watch = MutableStateFlow(WatchState())
+
+    lateinit var ble: BleLink; private set
+    lateinit var contacts: Contacts; private set
+    lateinit var calls: Calls; private set
+    lateinit var music: Music; private set
+    lateinit var gps: Gps; private set
+    lateinit var finder: Finder; private set
+    lateinit var outbox: Outbox; private set
+    lateinit var messages: Messages; private set
+    lateinit var assistant: Assistant; private set
+    private lateinit var beacon: Beacon
+    private var timer: Job? = null
+    private var resting: Job? = null
+
+    fun start(app: Application) {
+        context = app
+        settings = app.getSharedPreferences("app", Context.MODE_PRIVATE)
+        ble = BleLink(app, CoroutineScope(SupervisorJob() + Dispatchers.Default), this)
+        contacts = Contacts(app)
+        calls = Calls(app, ble::send, ::ringing)
+        beacon = Beacon(app)
+        music = Music(app, ble::send)
+        gps = Gps(app, ble::send)
+        finder = Finder(app)
+        messages = Messages(app, settings, ble::send)
+        outbox = Outbox(app, settings, messages, contacts) { ble.ready && normal && ble.sendNow(it) }
+        assistant = Assistant(app, scope, ble)
+        watch.value = WatchState(settings.getString("address", null), steps = loadSteps())
+    }
+
+    /** false während der kurzen Kontrolle im Schlafmodus: Dann will die Uhr nur Mitteilungen. */
+    var normal = false; private set
+
+    /** Eine schlafende Uhr hört nur auf die Kennung. */
+    private fun ringing(on: Boolean) {
+        val address = watch.value.address
+        if (!on || address == null) return beacon.stop()
+        if (ble.ready || beacon.sending) return
+        beacon.start(address)
+        ble.hurry()
+    }
+
+    fun pair(address: String?) {
+        settings.edit().putString("address", address).apply()
+        watch.value = WatchState(address, steps = watch.value.steps)
+        if (address == null) ble.disconnect() else WatchService.start(context)
+    }
+
+    fun toast(text: String) = Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
+
+    override fun onReady() { scope.launch { beacon.stop(); watch.value = watch.value.copy(connected = true) } }
+    override fun onLost() {
+        scope.launch {
+            normal = false
+            timer?.cancel()
+            gps.power(false)
+            finder.ring(false)
+            assistant.stop()
+            watch.value = watch.value.copy(connected = false, finding = false)
+        }
+    }
+    override fun onVoice(packet: ByteArray) { scope.launch { assistant.packet(packet) } }
+    override fun onLine(line: String) {
+        val json = runCatching { JSONObject(line) }.getOrNull() ?: return Log.add("Uhr: unlesbare Zeile")
+        scope.launch { runCatching { handle(json) }.onFailure { Log.add("Uhr: ${json.optString("t")}: ${it.javaClass.simpleName}") } }
+    }
+
+    private suspend fun handle(j: JSONObject) {
+        val type = j.optString("t")
+        val action = j.optString("n")
+        when (type) {
+            "nap" -> {
+                Log.add("Uhr: schläft")
+                sleeps(true)
+                ble.rest()
+                if (calls.ringing) ringing(true)
+            }
+            "ver" -> greet(j.optString("app").ifEmpty { null }, j.optBoolean("sleep"))
+            "status" -> if (j.has("bat")) watch.value = watch.value.copy(battery = j.getInt("bat"))
+            "notify" -> if (action == "REPLY") messages.reply(j.getLong("id"), j.getString("msg")) else messages.dismiss(j.getLong("id"))
+            "send" -> outbox.add(j.getLong("id"), j.getString("app"), j.getString("name"), j.getString("msg"))
+            "contacts" -> contacts.lines().forEach(ble::send)
+            "call" -> calls.act(action)
+            "music" -> music.act(action)
+            "findPhone" -> finder.ring(j.optBoolean("n"))
+            "gps_power" -> gps.power(j.optBoolean("status"))
+            "steps" -> saveSteps(j.getInt("d").toString(), j.getInt("n"))
+            "voice" -> assistant.voice(j.getLong("id"), j.getString("k") == "ask", j.optBoolean("new"), j.getInt("n"))
+            "ask" -> assistant.ask(j.getLong("id"), j.getString("msg"), j.optBoolean("new"))
+            "cancel" -> assistant.cancel(j.getLong("id"))
+        }
+    }
+
+    private fun sleeps(on: Boolean) {
+        watch.value = watch.value.copy(asleep = on)
+        resting?.cancel()
+        // Zwei Kontrollen verpasst: Die Uhr ist wohl nicht mehr in der Nähe
+        if (on) resting = scope.launch { delay(12 * 60_000); watch.value = watch.value.copy(asleep = false) }
+    }
+    private suspend fun greet(firmware: String?, sleeping: Boolean) {
+        Log.add("Uhr: Firmware ${firmware ?: "alt"}${if (sleeping) ", kurze Kontrolle" else ""}")
+        ble.send("setTime(${System.currentTimeMillis() / 1000})\n")
+        watch.value = watch.value.copy(firmware = firmware ?: "")
+        sleeps(sleeping)
+        calls.report()
+        messages.flush()
+        if (sleeping) return
+        normal = true
+        withContext(Dispatchers.IO) { contacts.load() }
+        hello()
+        ble.send(Protocol.line("is_gps_active"))
+        music.report(true)
+        messages.navigation?.let(ble::send)
+        outbox.report()
+        timer?.cancel()
+        timer = scope.launch {
+            while (true) {
+                Weather.load(context)?.let(ble::send)
+                delay(60 * 60_000)
+                refreshContacts()
+                ble.send("setTime(${System.currentTimeMillis() / 1000})\n")
+            }
+        }
+    }
+
+    private fun hello() = ble.send(Protocol.line("hello", "contacts" to contacts.revision))
+    /** Neue Kontakte oder gerade erteilte Berechtigung: Die Uhr holt die Liste, wenn sich etwas geändert hat. */
+    suspend fun refreshContacts() {
+        val before = contacts.revision
+        withContext(Dispatchers.IO) { contacts.load() }
+        if (normal && contacts.revision != before) hello()
+    }
+
+    fun find(on: Boolean) {
+        ble.send(Protocol.line("find", "n" to on))
+        watch.value = watch.value.copy(finding = on)
+    }
+
+    private fun loadSteps(): Map<String, Int> {
+        val j = JSONObject(settings.getString("steps", "{}")!!)
+        return j.keys().asSequence().associateWith { j.getInt(it) }
+    }
+    private fun saveSteps(day: String, count: Int) {
+        if (day.length != 8) return
+        val all = (watch.value.steps + (day to maxOf(count, watch.value.steps[day] ?: 0))).toSortedMap().entries.toList().takeLast(60).associate { it.key to it.value }
+        settings.edit().putString("steps", JSONObject(all).toString()).apply()
+        watch.value = watch.value.copy(steps = all)
+    }
+}

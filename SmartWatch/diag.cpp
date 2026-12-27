@@ -25,7 +25,7 @@ static void screenshot()
 static void tap(int x, int y)
 {
     lvgl_port_lock(-1);
-    uiWake();
+    if (displayOff) uiBootButton();
     lv_point_t p = { (lv_coord_t)x, (lv_coord_t)y };
     lv_obj_t *o = lv_indev_search_obj(lv_layer_top(), &p);
     if (!o || o == lv_layer_top()) o = lv_indev_search_obj(lv_scr_act(), &p);
@@ -69,12 +69,27 @@ void diagPoll()
     if (cmd == 'n') { lvgl_port_lock(-1); state.navText = ""; uiShowNav(); lvgl_port_unlock(); }
     if (cmd == 'm') { lvgl_port_lock(-1); uiShowMessages(); lvgl_port_unlock(); }
 #endif
+    if (cmd == 'b') { lvgl_port_lock(-1); uiBootButton(); lvgl_port_unlock(); }     // wie BOOT-Taste
+    if (cmd == 'v') vibrate(VIB_ALARM);
+    if (cmd == 'a') {                             // Mikrofon 2 s prüfen
+        if (aiPhase() != AI_IDLE || !micStart()) { Serial.println("Mikrofon: nicht verfuegbar"); return; }
+        int16_t b[256];
+        int count = 0, peak = 0;
+        for (uint32_t t = millis(); millis() - t < 2000;) {
+            int n = micRead(b, 256);
+            for (int i = 0; i < n; i++) peak = max(peak, abs((int)b[i]));
+            count += n;
+        }
+        micStop();
+        Serial.printf("Mikrofon: %d Werte in 2 s (soll 32000), Spitze %d\n", count, peak);
+    }
     if (cmd != 'd') return;
     Serial.printf("RAM intern frei %u, groesster Block %u, DMA groesster %u\n",
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
     stepsDiag();
+    Serial.printf("Schlaf: %u Mal\n", napCount());
     Serial.printf("Einstellungen: wifi=%d saver=%d, Display aus=%d\n", settings.wifi, settings.saver, displayOff);
     bool sd = sdMount();
     Serial.printf("SD eingebunden=%d Typ=%d Groesse=%llu MB\n", sd, sd ? (int)SD_MMC.cardType() : -1,

@@ -1,0 +1,161 @@
+package io.github.blackberry5155.smartwatch
+
+import android.app.*
+import android.content.Intent
+import android.graphics.Bitmap
+import android.location.Location
+import android.os.Process
+import android.service.notification.StatusBarNotification
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "de-w412dp-h915dp-420dpi")
+class AndroidTest {
+    @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    private val app: App = ApplicationProvider.getApplicationContext()
+    private val sent = mutableListOf<String>()
+    private val now = System.currentTimeMillis() + 5000
+    private lateinit var messages: Messages
+
+    @Before fun fresh() {
+        app.getSharedPreferences("t", 0).edit().clear().commit()
+        messages = Messages(app, app.getSharedPreferences("t", 0)) { sent += it }
+    }
+    private fun post(pkg: String, n: Notification, id: Int = 1): StatusBarNotification {
+        val s = StatusBarNotification(pkg, pkg, id, "x", 10001, 1, 0, n, Process.myUserHandle(), System.currentTimeMillis() + 60_000)
+        messages.posted(s, null); messages.flush()
+        return s
+    }
+    private fun chat(title: String?, vararg m: Triple<String?, String, Long>, reply: Boolean = true): Notification {
+        val style = Notification.MessagingStyle(Person.Builder().setName("Ich").build()).setConversationTitle(title).setGroupConversation(title != null)
+
+        m.forEach { (who, text, at) -> style.addMessage(text, now + at, who?.let { Person.Builder().setName(it).build() }) }
+        val b = Notification.Builder(app, "c").setSmallIcon(R.drawable.ic_watch).setStyle(style)
+        if (reply) b.addAction(Notification.Action.Builder(null, "Antworten", PendingIntent.getBroadcast(app, 1, Intent("antwort"), PendingIntent.FLAG_MUTABLE))
+            .addRemoteInput(RemoteInput.Builder("k").build()).build())
+        return b.build()
+    }
+
+    @Test fun `Chats kommen einmal und ohne eigene Nachrichten`() {
+        val wa = "com.whatsapp"
+        post(wa, chat(null, Triple("Anna 🌸", "Hoi", 0)))
+        assertTrue(sent.single(), sent[0].contains("\"src\":\"WhatsApp\",\"title\":\"Anna\",\"body\":\"Hoi\",\"reply\":true"))
+        post(wa, chat(null, Triple("Anna 🌸", "Hoi", 0)))
+        assertEquals("nur aktualisiert", 1, sent.size)
+        post(wa, chat(null, Triple("Anna 🌸", "Hoi", 0), Triple(null, "Selber", 10)))
+        assertEquals("eigene", 1, sent.size)
+        post(wa, chat(null, Triple("Anna 🌸", "Hoi", 0), Triple(null, "Selber", 10), Triple("Anna 🌸", "Wie gohts?", 20)))
+        assertTrue(sent[1], sent[1].contains("\"body\":\"Wie gohts?\""))
+        val group = post(wa, chat("Familie (2 Nachrichten)", Triple("Papa", "Essen!", 30), Triple("Lea", "🎉", 40)), 2)
+        assertTrue(sent[2], sent[2].contains("\"title\":\"Familie\",\"body\":\"Papa: Essen!\\nLea: (Emoji, Bild oder Sprachnachricht)\""))
+        messages.removed(group)
+        assertTrue(sent[3], sent[3].contains("\"t\":\"notify-\""))
+    }
+    @Test fun `Antworten gehen an den richtigen Chat`() {
+        post("com.whatsapp", chat(null, Triple("Anna", "Hoi", 0)))
+        assertFalse(messages.reply(ChatApp.SIGNAL, "Anna", "x")); assertFalse(messages.reply(ChatApp.WHATSAPP, "Ann", "x"))
+        assertTrue(messages.reply(ChatApp.WHATSAPP, "Anna", "Bis später"))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val i = shadowOf(app).broadcastIntents.last { it.action == "antwort" }
+        assertEquals("Bis später", RemoteInput.getResultsFromIntent(i).getCharSequence("k").toString())
+    }
+    @Test fun `Andere Mitteilungen`() {
+        fun plain(text: String) = Notification.Builder(app, "c").setSmallIcon(R.drawable.ic_watch).setContentTitle("Paket").setContentText(text).build()
+        post("com.post.app", plain("Unterwegs")); post("com.post.app", plain("Unterwegs"))
+        assertEquals(1, sent.size); assertTrue(sent[0], sent[0].contains("\"reply\":false"))
+        assertEquals(setOf("com.post.app"), messages.knownApps)
+        messages.enable("com.post.app", false); post("com.post.app", plain("Zugestellt")); assertEquals(1, sent.size)
+        post("com.musik", plain("x").also { it.flags = it.flags or Notification.FLAG_ONGOING_EVENT }); assertEquals(1, sent.size)
+    }
+    @Test fun `Navigation mit Pfeil`() {
+        val b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 64) for (x in 0 until 8) b.setPixel(x, y, -1)
+        val n = Notification.Builder(app, "c").setSmallIcon(R.drawable.ic_watch).setLargeIcon(b).setOngoing(true).setCategory(Notification.CATEGORY_NAVIGATION)
+            .setContentTitle("200 m · Links abbiegen").setSubText("Ankunft 14:32").build()
+        val line = Navigation.line(app, n)
+        assertTrue(line, line.contains("\"distance\":\"200 m\"") && line.contains("\"eta\":\"14:32\""))
+        val icon = android.util.Base64.decode(Regex("\"icon\":\"([^\"]+)").find(line)!!.groupValues[1], 0)
+        assertEquals(512, icon.size)
+        for (i in icon.indices) assertEquals(if (i % 8 == 0) -1 else 0, icon[i].toInt())
+    }
+    @Test fun `GPS, Wetter und Versionen von GitHub`() {
+        assertEquals("GB({\"t\":\"gps\",\"lat\":47.123457,\"lon\":8.500000,\"speed\":36.0})\n", Gps.line(Location("x").apply { latitude = 47.1234567; longitude = 8.5; speed = 10f }))
+        assertEquals("GB({\"t\":\"weather\",\"temp\":275.65,\"txt\":\"Regen\"})\n", Weather.line("""{"current":{"temperature_2m":2.5,"weather_code":61}}"""))
+        val r = Firmware.parse("""[{"tag_name":"v2.9.0","body":"b","published_at":"2027-01-02T00:00:00Z","assets":[{"name":"x.bin","browser_download_url":"u","size":5,"digest":"sha256:ab"}]},
+            {"tag_name":"v3.0.0","draft":true,"assets":[]},{"tag_name":"v2.5.0","assets":[]},{"tag_name":"v2.10.0","assets":[{"name":"x.bin","browser_download_url":"u","size":5,"digest":null}]}]""")
+        assertEquals(listOf("2.10.0", "2.9.0"), r.map { it.version }); assertEquals("ab", r[1].sha256); assertNull(r[0].sha256)
+    }
+    @Test fun `Postausgang wartet, wenn das Handy gesperrt ist`() {
+        val prefs = app.getSharedPreferences("t", 0)
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        var online = true; val told = mutableListOf<String>()
+        val box = Outbox(app, prefs, messages, Hub.contacts) { online && told.add(it) }
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        post("org.thoughtcrime.securesms", chat(null, Triple("Lea", "Hoi", 0)))
+        box.add(5, "signal", "Lea", "Ja"); idle()
+        assertTrue(told.last(), told.last().contains("\"id\":5,\"msg\":\"gesendet\""))
+        online = false
+        box.add(6, "signal", "Fremd", "x"); box.add(6, "signal", "Fremd", "x"); idle()
+        assertEquals(2, box.items.value.size); assertEquals(Outbox.Status.FAILED, box.items.value[0].status)
+        val again = Outbox(app, prefs, messages, Hub.contacts) { told.add(it) }
+        again.report(); assertTrue(told.last(), told.last().contains("\"id\":6,\"msg\":\"nicht gesendet"))
+    }
+
+    // ---------- Bilder der Seiten ----------
+    @Test fun `Anruf weckt die Uhr und wird nach dem Verbinden gemeldet`() {
+        assertEquals("7a1e0005-5b0e-4c2a-9c3f-3cdc75aa01fe", Beacon.id("3C:DC:75:AA:01:FE").toString())
+        val rings = mutableListOf<Boolean>()
+        val calls = Calls(app, { sent += it }) { rings += it }
+        fun phone(state: String, number: String? = null) = calls.onReceive(app, Intent().putExtra("state", state).putExtra("incoming_number", number))
+        calls.report()
+        assertTrue(sent.single().contains("\"cmd\":\"end\""))
+        phone("RINGING"); phone("RINGING", "0791234567"); sent.clear()
+        calls.report()
+        assertTrue(sent.single(), sent[0].contains("\"cmd\":\"incoming\",\"name\":\"0791234567\""))
+        phone("OFFHOOK"); sent.clear(); calls.report()
+        assertTrue("im Gespräch nichts melden", sent.isEmpty())
+        phone("IDLE")
+        assertEquals(listOf(true, true, false, false), rings)
+    }
+    private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle) {
+        fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
+        val steps = listOf(s("Bluetooth", true), s("Zugriff auf Mitteilungen", ok, true), s("Bedienungshilfe", ok, true), s("Kontakte", true))
+        val box = if (!ok) emptyList() else listOf(Outbox.Item(1, ChatApp.WHATSAPP, "Anna Müller", "Ich bin in zehn Minuten da, fangt schon mal an", 0, Outbox.Status.WAITING, "wartet: Handy entsperren"),
+            Outbox.Item(2, ChatApp.SIGNAL, "Lea", "Super, danke!", 0, Outbox.Status.SENT, "gesendet"))
+        val releases = Result.success(listOf(Firmware.Release("2.1.0", "2027-01-10", "Neue Zifferblätter", "u", 1, null), Firmware.Release("2.0.0", "2026-12-27", "", "u", 1, null)))
+        compose.setContent {
+            SmartWatchTheme(dark) {
+                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}),
+                    UpdatePage(watch, state, releases, {}, {}, {}, {}, {}),
+                    SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}), tab)
+            }
+        }
+        if (state is Firmware.State.Busy) compose.mainClock.autoAdvance = false
+        val dir = File(System.getProperty("java.io.tmpdir"), "smartwatch-bilder").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { 
+            val view = compose.activity.window.decorView
+            compose.runOnUiThread { Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { b -> view.draw(android.graphics.Canvas(b)) } }
+                .compress(Bitmap.CompressFormat.PNG, 90, it)
+        }
+    }
+    private val connected get() = WatchState("a", true, 87, "2.0.0", (0L..6L).associate { LocalDate.now().minusDays(it).format(DateTimeFormatter.BASIC_ISO_DATE) to (4200 + it.toInt() * 1337 % 7000) })
+    @Test fun uhr() { page("uhr", 0, true, connected, true); compose.onNodeWithText("Uhr suchen").assertIsDisplayed() }
+    @Test fun schlaf() { page("schlaf", 0, true, connected.copy(connected = false, asleep = true), true); compose.onNodeWithText("Uhr schläft").assertIsDisplayed(); compose.onNodeWithText("Uhr suchen").assertDoesNotExist() }
+    @Test fun suche() { page("suche", 0, true, WatchState(), false) }
+    @Test fun update() { page("update", 1, true, connected, true); compose.onNodeWithText("Version 2.1.0 installieren").assertIsEnabled(); compose.onNodeWithText("Anzeigen").performClick(); compose.onNodeWithText("2027-01-10").assertExists() }
+    @Test fun laden() { page("laden", 1, false, connected, true, Firmware.State.Busy("Wird auf die Uhr übertragen", 0.42f)) }
+    @Test fun einstellungen() { page("einstellungen", 2, false, connected, false) }
+}

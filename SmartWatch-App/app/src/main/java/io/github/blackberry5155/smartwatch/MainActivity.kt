@@ -1,0 +1,143 @@
+package io.github.blackberry5155.smartwatch
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.*
+import android.content.*
+import android.net.Uri
+import android.os.Bundle
+import android.os.ParcelUuid
+import android.os.PowerManager
+import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
+
+data class Found(val address: String, val name: String, val signal: Int)
+private val NEARBY = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+data class Step(val title: String, val why: String, val done: Boolean, val special: Boolean = false, val act: () -> Unit)
+
+class MainActivity : ComponentActivity() {
+    private var steps by mutableStateOf(emptyList<Step>())
+    private var found by mutableStateOf<List<Found>?>(null)      // null: keine Suche
+    private var asked = false
+
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        // Zweimal abgelehnt: Android fragt nicht mehr, dann bleibt nur die Einstellungsseite
+        if (result.isNotEmpty() && result.values.none { it } && result.keys.none { shouldShowRequestPermissionRationale(it) } && asked) appInfo()
+        asked = true
+        WatchService.start(this)
+        refresh()
+        Hub.scope.launch { Hub.refreshContacts() }
+    }
+    private val file = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) Firmware.install(fileName(uri)) {
+            contentResolver.openInputStream(uri)?.use { it.readNBytes(32 * 1024 * 1024) } ?: throw Problem("Die Datei lässt sich nicht lesen.")
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val watch by Hub.watch.collectAsState()
+            val outbox by Hub.outbox.items.collectAsState()
+            val firmware by Firmware.state.collectAsState()
+            var releases by remember { mutableStateOf<Result<List<Firmware.Release>>?>(null) }
+            val scope = rememberCoroutineScope()
+            fun load() { releases = null; scope.launch { releases = runCatching { Firmware.releases() } } }
+            LaunchedEffect(Unit) { load() }
+            var apps by remember { mutableStateOf(emptyList<AppSwitch>()) }
+            fun loadApps() {
+                apps = Hub.messages.run { knownApps.map { AppSwitch(it, label(it), enabled(it)) }.sortedBy { it.name.lowercase() } }
+            }
+            LaunchedEffect(steps) { loadApps() }
+            var quiet by remember { mutableStateOf(Hub.settings.getBoolean("dnd", true)) }
+            SmartWatchTheme {
+                Main(
+                    WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove),
+                    UpdatePage(watch, firmware, releases, ::load, { r -> Firmware.install(r.version) { Firmware.download(r, it) } },
+                        { file.launch(arrayOf("*/*")) }, Firmware::cancel, { Firmware.state.value = Firmware.State.Idle }),
+                    SettingsPage(watch, steps, apps, { pkg, on -> Hub.messages.enable(pkg, on); loadApps() }, quiet,
+                        { quiet = it; Hub.settings.edit().putBoolean("dnd", it).apply() }, { Speech(this).download() }, ::shareLog,
+                        { WatchService.stop(this); Hub.pair(null) }, ::appInfo)
+                )
+            }
+        }
+    }
+    override fun onResume() {
+        super.onResume()
+        WatchService.start(this)
+        refresh()
+    }
+    override fun onStop() { stopSearch(); super.onStop() }
+
+    private fun refresh() {
+        fun all(vararg p: String) = p.all(::allowed)
+        fun ask(vararg p: String): () -> Unit = { asked = p.any(::shouldShowRequestPermissionRationale) || asked; permission.launch(arrayOf(*p)) }
+        fun open(action: String): () -> Unit = { startActivity(Intent(action)) }
+        val bluetooth = NEARBY
+        val phone = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.ANSWER_PHONE_CALLS)
+        val place = arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+        val listeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        steps = listOf(
+            Step("Bluetooth", "Verbindet das Handy mit der Uhr und weckt sie bei Anrufen.", all(*bluetooth), act = ask(*bluetooth)),
+            Step("Hinweis im Hintergrund", "Zeigt, ob die Uhr verbunden ist.", all(Manifest.permission.POST_NOTIFICATIONS), act = ask(Manifest.permission.POST_NOTIFICATIONS)),
+            Step("Zugriff auf Mitteilungen", "Bringt Nachrichten, Navigation und Musik auf die Uhr.", listeners.contains(packageName), true, open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)),
+            Step("Bedienungshilfe", "Damit sendet die App neue Nachrichten in WhatsApp und Signal und fragt die Gemini-App. Sie liest den Bildschirm nur, während ein Auftrag von der Uhr läuft.",
+                ScreenControl.current != null, true, open(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
+            Step("Kontakte", "Zeigt auf der Uhr alle Leute mit WhatsApp oder Signal.", all(Manifest.permission.READ_CONTACTS), act = ask(Manifest.permission.READ_CONTACTS)),
+            Step("Telefon", "Zeigt Anrufe und nimmt sie von der Uhr aus an.", all(*phone), act = ask(*phone)),
+            Step("Mikrofon", "Nötig, damit das Handy die Aufnahme der Uhr in Text umwandeln darf.", all(Manifest.permission.RECORD_AUDIO), act = ask(Manifest.permission.RECORD_AUDIO)),
+            Step("Genauer Standort", "Für Karte, Tacho und Wetter.", allowed(Manifest.permission.ACCESS_FINE_LOCATION), act = ask(*place)),
+            Step("Ohne Akku-Beschränkung", "Sonst trennt Android die Uhr nach einer Weile.",
+                getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
+                @SuppressLint("BatteryLife")
+                val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                startActivity(i)
+            }
+        )
+    }
+    private fun appInfo() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    private fun installed(pkg: String) = runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess
+
+    // ---------- Uhr suchen ----------
+    private val scan = object : ScanCallback() {
+        override fun onScanResult(type: Int, r: ScanResult) {
+            val name = r.scanRecord?.deviceName ?: return
+            if (!name.startsWith("Bangle.js")) return
+            found = (found ?: return).filter { it.address != r.device.address }.plus(Found(r.device.address, name, r.rssi)).sortedByDescending { it.signal }
+        }
+        override fun onScanFailed(error: Int) { Log.add("Suche: Fehler $error"); found = null }
+    }
+    @SuppressLint("MissingPermission")
+    private fun search() {
+        if (!allowed(Manifest.permission.BLUETOOTH_SCAN) || !allowed(Manifest.permission.BLUETOOTH_CONNECT))
+            return permission.launch(NEARBY)
+        val adapter = getSystemService(BluetoothManager::class.java).adapter
+        if (adapter?.isEnabled != true) return startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        stopSearch()
+        found = emptyList()
+        adapter.bluetoothLeScanner?.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(BleLink.UART)).build()),
+            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scan)
+    }
+    @SuppressLint("MissingPermission")
+    private fun stopSearch() {
+        if (found == null) return
+        found = null
+        runCatching { getSystemService(BluetoothManager::class.java).adapter?.bluetoothLeScanner?.stopScan(scan) }
+    }
+    private fun pick(address: String) { stopSearch(); Hub.pair(address) }
+
+    private fun fileName(uri: Uri) = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }.let { Protocol.watchName(it).ifEmpty { "Eigene Datei" }.take(40) }
+    private fun shareLog() = startActivity(Intent.createChooser(
+        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "SmartWatch-App ${BuildConfig.VERSION_NAME}\n" + Log.text()), "Protokoll teilen"))
+
+    private companion object { const val GADGETBRIDGE = "nodomain.freeyourgadget.gadgetbridge" }
+}

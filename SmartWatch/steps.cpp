@@ -71,16 +71,24 @@ bool stepsBegin()
     return ok;
 }
 
+void stepsReport()                                // Tag und Gesamtzahl, darum darf auch einmal eine Meldung fehlen
+{
+    if (!imu || !saved.day || !bleConnected()) return;
+    bleSend("{\"t\":\"steps\",\"d\":" + String(saved.day) + ",\"n\":" + String(saved.steps) + "}");
+    saved.unsent = 0;
+}
 static void save() { prefs.putBytes("s", &saved, sizeof(saved)); }
 
-void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
+void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer, im Schlaf seltener
 {
     if (!imu) return;
     int a = rd(0x5A), b = rd(0x5B), c = rd(0x5C);
     if (a >= 0 && b >= 0 && c >= 0) {
         uint32_t counter = a | b << 8 | c << 16;
         uint32_t d = counter >= lastCounter ? counter - lastCounter : counter;
-        if (d < 200) pending += d;                // mehr geht in 3 s nicht: Lesefehler
+        static uint32_t polledAt = 0;
+        if (d < 200 + (millis() - polledAt) / 250) pending += d;     // mehr als 4 pro Sekunde geht nicht: Lesefehler
+        polledAt = millis();
         lastCounter = counter;
     }
     time_t now = time(nullptr);
@@ -90,7 +98,7 @@ void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
         struct tm tm;
         localtime_r(&now, &tm);
         int day = (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday;
-        if (day != saved.day) { saved.day = day; saved.steps = 0; dirty = true; }
+        if (day != saved.day) { stepsReport(); saved.day = day; saved.steps = 0; dirty = true; }
         if (pending) {
             bool before = saved.steps < STEP_GOAL;
             saved.steps += pending;
@@ -100,18 +108,19 @@ void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
             dirty = true;
             if (before && saved.steps >= STEP_GOAL) uiGoalReached();
         }
-        // Dem Handy alle 10 Minuten die neuen Schritte melden
-        if (saved.unsent && bleConnected() && (!sentAt || millis() - sentAt > 600000)) {
-            char msg[80];
-            snprintf(msg, sizeof(msg), "{\"t\":\"act\",\"ts\":%lld,\"stp\":%d}", (long long)saved.lastStep * 1000, saved.unsent);
-            bleSend(msg);
-            saved.unsent = 0;
-            sentAt = millis();
-            dirty = true;
-        }
+        if (saved.unsent && bleConnected() && (!sentAt || millis() - sentAt > 600000)) { stepsReport(); sentAt = millis(); dirty = true; }
     }
     state.steps = saved.steps + pending;
     if (dirty && millis() - savedAt > 300000) { save(); savedAt = millis(); dirty = false; }
+}
+
+void stepsSleep()
+{
+    if (!imu) return;
+    stepsPoll();
+    save();
+    wr(0x08, 0x00);                               // Messung aus
+    wr(0x02, 0x41);                               // Sensor in Ruhe; stepsBegin() startet ihn neu
 }
 
 void stepsDiag()
