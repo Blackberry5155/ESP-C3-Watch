@@ -20,9 +20,13 @@ static uint32_t quietFor()                        // 0 = nicht schlafen
     return ms;
 }
 
-static void doze(uint32_t ms)
+static bool doze(uint32_t ms)                     // false = doch nicht geschlafen
 {
     lvgl_port_lock(-1);                           // nichts zeichnen, nichts über I2C lesen
+    if (!displayOff || !uiQuietFor()) {           // seit der letzten Prüfung ging das Display an
+        lvgl_port_unlock();
+        return false;
+    }
     gpio_sleep_sel_dis(BOOT);
     gpio_wakeup_enable(BOOT, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
@@ -33,6 +37,7 @@ static void doze(uint32_t ms)
     lvgl_port_unlock();
     naps++;
     delay(2);
+    return true;
 }
 
 static void phoneOff()                            // abmelden, dann merkt sich das Handy Neues bis zum nächsten Mal
@@ -77,7 +82,8 @@ static bool pressed()                             // BOOT gedrückt: warten, ob 
 void napPoll()
 {
     static uint32_t busyAt = 0;                   // am PC bleibt die Uhr wach, sonst verschwindet der USB-Anschluss
-    if (!displayOff || uiTest || Serial.isPlugged() || !quietFor()) busyAt = millis();
+    // BOOT gedrückt: Es wird vielleicht ein langer Druck, dann soll Bluetooth nicht aus- und gleich wieder angehen
+    if (!displayOff || !digitalRead(BOOT) || uiTest || Serial.isPlugged() || !quietFor()) busyAt = millis();
     if (millis() - busyAt < 1000) return;
 
     phoneOff();
@@ -88,7 +94,7 @@ void napPoll()
         bool call = false;
         if (!quiet) { delay(10); continue; }      // Timer abgelaufen, vibriert noch ...
         if (sinceCheck < CHECK_EVERY) {
-            doze(min(min(quiet, LISTEN_EVERY), CHECK_EVERY - sinceCheck));
+            if (!doze(min(min(quiet, LISTEN_EVERY), CHECK_EVERY - sinceCheck))) continue;
             if (pressed()) break;
             call = listening && listenForCall();
             if (!call) continue;

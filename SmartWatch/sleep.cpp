@@ -15,6 +15,9 @@ RTC_DATA_ATTR static bool startNow = false, wantVibration = true;
 RTC_DATA_ATTR static time_t nextCheck = 0;
 RTC_DATA_ATTR static uint16_t used = 0;
 RTC_DATA_ATTR static char stash[6000];            // Mitteilungen: Uhrzeit, Länge, Zeile vom Handy
+// Übersteht auch einen Neustart oder Absturz; nach dem Einschalten steht Zufälliges darin, darum die Kennzahlen
+enum : uint32_t { WANTED = 0x5C81AF01, ASLEEP = 0x5C81AF02 };
+RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration;
 struct Head { uint32_t at; uint16_t length; } __attribute__((packed));
 
 static void keep(const std::string &line)
@@ -52,6 +55,7 @@ void sleepShowMissed()
 
 static void powerDown(uint64_t us)
 {
+    plan = ASLEEP;
     digitalWrite(MOTOR, LOW);
     gpio_hold_en(MOTOR);                          // Motor bleibt sicher aus
     rtc_gpio_pullup_en(BOOT);
@@ -109,12 +113,28 @@ static void checkPhone()
     bleEnd();
 }
 
+// Kein Aufwachen, sondern ein Neustart. Gehört die Uhr in den Tiefschlaf, dann jetzt: So kommt sie auch dann hinein,
+// wenn beim Abschalten oder bei einer Kontrolle etwas abstürzt
+static void afterRestart(int reason)
+{
+    uint32_t was = plan;
+    plan = 0;
+    if (reason == ESP_RST_POWERON || reason == ESP_RST_USB || (was != WANTED && was != ASLEEP)) return;
+    if (was == WANTED) retries = 0;
+    else if (++retries > 3) return;               // klappt nicht: lieber eine Uhr, die läuft
+    wantVibration = planVibration != 0;
+    nextCheck = time(nullptr) + CHECK_EVERY;
+    pinMode(MOTOR, OUTPUT);
+    sleepUntilCheck();
+}
 void sleepResume()
 {
-    if (esp_reset_reason() != ESP_RST_DEEPSLEEP) return;
+    int reason = esp_reset_reason();
+    if (reason != ESP_RST_DEEPSLEEP) return afterRestart(reason);
+    retries = 0;
     rtc_gpio_deinit(BOOT);
     pinMode(BOOT, INPUT_PULLUP);
-    if (startNow) { startNow = false; return; }   // während der Kontrolle geweckt: jetzt normal starten
+    if (startNow) { startNow = false; plan = 0; return; }   // während der Kontrolle geweckt: jetzt normal starten
     settings.vibration = wantVibration;
     vibrateBegin();
     if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
@@ -123,22 +143,27 @@ void sleepResume()
         if (startNow) { vibrate(VIB_SHORT); delay(200); powerDown(1000); }
     } else if (bootHeld()) {
         vibrate(VIB_SHORT);
+        plan = 0;
         return;
     }
     sleepUntilCheck();
 }
 
+void sleepPlan()
+{
+    planVibration = settings.vibration;
+    plan = WANTED;
+}
+// Startet neu und schläft gleich danach ein: Dann ist alles sicher aus, egal, was gerade lief
 void sleepNow(void (*screenPower)(bool))
 {
     lvgl_port_lock(-1);                           // wird nicht mehr freigegeben
+    sleepPlan();
     screenPower(false);
     stepsSleep();
-    wantVibration = settings.vibration;
+    bleGoodbye();                                 // das Handy soll es sofort merken
     netEnable(false);
-    bleEnd();
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     SD_MMC.end();
-    startNow = false;
-    nextCheck = time(nullptr) + CHECK_EVERY;
-    sleepUntilCheck();
+    Serial.flush();
+    ESP.restart();
 }

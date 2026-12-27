@@ -43,6 +43,7 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
     @Volatile private var greeting: CompletableDeferred<Unit>? = null      // die Uhr hat sich gemeldet
     private var direct = false                   // sucht gerade mit voller Kraft statt nebenbei
     private var urgentUntil = 0L
+    private var visible = false                  // App offen: nicht nebenbei suchen
     /** Schläft das Handy mitten im Verbinden ein, bleibt die Uhr verbunden, und die App weiss nichts davon. */
     private val power = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SmartWatch:verbinden").apply { setReferenceCounted(false) }
     @Volatile private var answer: ByteArray? = null
@@ -88,6 +89,8 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         urgentUntil = SystemClock.elapsedRealtime() + 10_000        // legt sie sich gerade erst schlafen, gilt es für den nächsten Versuch
         if (session == null && !(direct && gatt != null)) { close(); open(false) }
     }
+    /** Solange die App offen ist, sucht sie die Uhr immer mit voller Kraft. */
+    fun visible(on: Boolean) { handler.post { visible = on }; if (on) hurry() }
     /** Die Uhr legt sich schlafen und trennt gleich. Was jetzt kommt, wartet bis zum nächsten Mal. */
     private fun rest(g: BluetoothGatt) {
         events.onLost()
@@ -128,7 +131,7 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         lost()
     }
     private fun again(delay: Long) {
-        if (!waiting) handler.postDelayed({ if (gatt == null && !waiting) open(SystemClock.elapsedRealtime() > urgentUntil) }, if (failures >= 3) 30_000 else delay)
+        if (!waiting) handler.postDelayed({ if (gatt == null && !waiting) open(!visible && SystemClock.elapsedRealtime() > urgentUntil) }, if (failures >= 3) 30_000 else delay)
     }
 
     private suspend fun run(timeout: Long = 10_000, start: (BluetoothGatt) -> Boolean): Boolean = operation.withLock {
@@ -360,7 +363,7 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
                 Log.add("Bluetooth: getrennt ($status)")
                 stayAwake(5_000)
                 close()
-                again(300)
+                again(if (status == 0) 300 else 1000)      // gescheitert: nicht hetzen
             }
         }
         override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) {

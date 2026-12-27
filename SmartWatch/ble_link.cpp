@@ -40,6 +40,8 @@ static std::deque<std::string> txQueue;
 static size_t txSent = 0;                         // so viel von der ersten Zeile ist schon draussen
 static volatile bool running = false, synced = false, stopping = false, restartAdvertising = false, greet = false;
 bool uiTest = false, bleShortVisit = false;
+static bool toldAsleep = false;                   // das Handy hält uns für schlafend
+static std::string rxLine;
 static volatile bool secured = false;             // verschlüsselt und mit Code gekoppelt; vorher geht keine Zeile hin oder her
 static volatile bool pairingPage = false;
 static volatile int pairCode = -1;                // 6 Ziffern, solange ein Handy koppelt
@@ -265,7 +267,9 @@ bool bleBegin()
         txLock = xSemaphoreCreateMutex();
         snprintf(deviceName, sizeof(deviceName), "Bangle.js %04x", (unsigned)(ESP.getEfuseMac() >> 32) & 0xFFFF);
     }
-    synced = stopping = restartAdvertising = greet = secured = proofReady = false;
+    synced = stopping = restartAdvertising = greet = secured = proofReady = toldAsleep = false;
+    xStreamBufferReset(rxStream);                 // eine halbe Zeile von vorher würde die erste neue verderben
+    rxLine.clear();
     pairCode = -1;
     connection = NONE;
     if (nimble_port_init() != ESP_OK) return false;
@@ -292,13 +296,18 @@ bool bleBegin()
     return ok && synced;
 }
 
-bool bleEnd()
+void bleGoodbye()
 {
-    if (!running) return true;
+    if (!running) return;
     stopping = true;
     ble_gap_adv_stop();
     if (connection != NONE) ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM);
     for (int i = 0; connection != NONE && i < 100; i++) delay(10);   // das Handy soll die Trennung sofort merken
+}
+bool bleEnd()
+{
+    if (!running) return true;
+    bleGoodbye();
     synced = false;
     if (nimble_port_stop() != 0 || nimble_port_deinit() != ESP_OK) return false;
     running = greet = secured = false;
@@ -354,7 +363,7 @@ static void sendLines()
 
 void blePoll(void (*handler)(const std::string &))
 {
-    static std::string line;
+    std::string &line = rxLine;
     char buf[128];
     size_t n;
     while ((n = xStreamBufferReceive(rxStream, buf, sizeof(buf), 0)) > 0) {
@@ -372,9 +381,18 @@ void blePoll(void (*handler)(const std::string &))
         connectedAt = millis();
         ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM);
     }
+    static uint32_t checkedAt = 0;                // sicherheitshalber: nie unsichtbar bleiben
+    if (synced && !stopping && millis() - checkedAt > 3000) {
+        checkedAt = millis();
+        ble_gap_conn_desc d;
+        if (connection != NONE && ble_gap_conn_find(connection, &d) == BLE_HS_ENOTCONN) { secured = false; connection = NONE; }
+        if (connection == NONE && !ble_gap_adv_active()) restartAdvertising = true;
+    }
     if (restartAdvertising) { restartAdvertising = false; delay(200); advertise(); }
+    if (toldAsleep && !bleShortVisit && !displayOff && bleConnected()) greet = true;       // Display ging während der Kontrolle an
     if (greet) {
         greet = false;
+        toldAsleep = bleShortVisit;
         state.phoneApp = false;                   // bis sich die App meldet
         std::string hello = std::string("{\"t\":\"ver\",\"fw\":\"2v20\",\"hw\":\"SMARTWATCH\",\"app\":\"") + FW_VERSION + "\"" +
                             (bleShortVisit ? ",\"sleep\":true}" : "}") + "\r\n";
@@ -384,6 +402,7 @@ void blePoll(void (*handler)(const std::string &))
             if (!txQueue[i].compare(0, 10, "{\"t\":\"ver\"")) txQueue.erase(txQueue.begin() + i);
         txQueue.insert(txQueue.begin() + first, hello);
         xSemaphoreGive(txLock);
+        if (!bleShortVisit) reportSend();
         if (state.battery >= 0) bleSend("{\"t\":\"status\",\"bat\":" + String(state.battery) + "}");
     }
     sendLines();

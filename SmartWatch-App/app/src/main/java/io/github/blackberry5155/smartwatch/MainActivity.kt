@@ -109,10 +109,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         WatchService.start(this)
-        Hub.ble.hurry()                          // wer die App öffnet, will die Uhr jetzt sehen
+        Hub.ble.visible(true)                     // wer die App öffnet, will die Uhr jetzt sehen
         refresh()
     }
-    override fun onStop() { stopSearch(); super.onStop() }
+    override fun onStop() { stopSearch(); Hub.ble.visible(false); super.onStop() }
 
     private fun refresh() {
         fun all(vararg p: String) = p.all(::allowed)

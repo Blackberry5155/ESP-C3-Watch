@@ -160,6 +160,21 @@ class BleLinkTest {
         pass(2500)
         assertEquals(2, Watch.links.size)
     }
+    @Test fun appBleibtOffen() {
+        ble.visible(true)
+        repeat(3) { n ->
+            pass(20_000)                         // länger, als hurry() allein gilt
+            Watch.link(false)
+            pass(400)
+            assertEquals(n + 2, Watch.links.size)
+            assertFalse("mit voller Kraft", Watch.links.last().third)
+        }
+        ble.visible(false)
+        pass(20_000)
+        Watch.link(false)
+        pass(400)
+        assertTrue("wieder nebenbei", Watch.links.last().third)
+    }
     @Test fun appGeoeffnet() {
         Watch.link(false)
         pass(400)

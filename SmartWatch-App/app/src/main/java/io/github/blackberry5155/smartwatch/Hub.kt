@@ -63,6 +63,7 @@ object Hub : BleLink.Events {
     private var resting: Job? = null
     private var greeted: Job? = null              // was nach der Begrüssung läuft, endet mit der Verbindung
     private var contactsAt = 0L
+    private const val VISIT = 60_000L
 
     fun start(app: Application) {
         context = app
@@ -145,6 +146,7 @@ object Hub : BleLink.Events {
                 if (calls.ringing) ringing(true)
             }
             "ver" -> greet(j.optString("app").ifEmpty { null }, j.optBoolean("sleep"))
+            "log" -> Log.add("Uhr: ${j.optString("m").take(400)}")
             "status" -> if (j.has("bat")) watch.value = watch.value.copy(battery = j.getInt("bat"))
             "notify" -> if (action == "REPLY") messages.reply(j.getLong("id"), j.getString("msg")) else messages.dismiss(j.getLong("id"))
             "send" -> outbox.add(j.getLong("id"), j.getString("app"), j.getString("name"), j.getString("msg"))
@@ -175,7 +177,11 @@ object Hub : BleLink.Events {
         calls.report()
         messages.flush()
         greeted?.cancel()
-        if (sleeping) return
+        if (sleeping) {
+            // Eine Kontrolle dauert höchstens 45 Sekunden. Ist die Uhr dann noch da, ist sie wach
+            greeted = scope.launch { delay(VISIT); Log.add("Uhr: ist doch wach"); greet(firmware, false) }
+            return
+        }
         normal = true
         greeted = scope.launch { sync() }
     }

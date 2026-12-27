@@ -1431,6 +1431,7 @@ uint32_t uiQuietFor()
 static void tick(lv_timer_t *)
 {
     static uint32_t lastSecond = 0;
+    reportWatch(screenOn);
     updateSpeed();
     updateRecorder();
     updatePairing();
