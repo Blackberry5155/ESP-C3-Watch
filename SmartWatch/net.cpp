@@ -9,7 +9,8 @@
 static Preferences prefs;
 static WebServer server(80);
 static bool serving = false, hotspot = false, routes = false;
-static String password;
+static bool uploadAllowed = false;
+static String password, uploadToken;            // für jede Sitzung neu
 static File upload;
 static bool uploadOk = false;
 
@@ -73,8 +74,16 @@ String netStatus()
 static bool authorized()
 {
     if (server.authenticate("uhr", password.c_str())) return true;
-    server.requestAuthentication();
+    server.requestAuthentication(DIGEST_AUTH, "SmartWatch");         // das Passwort geht nicht im Klartext über das Netz
     return false;
+}
+
+static String randomText(int length)              // ohne Zeichen, die man verwechselt
+{
+    static const char CHARS[] = "abcdefghjkmnpqrstuvwxyz23456789";      // 31 Zeichen
+    String s;
+    while ((int)s.length() < length) { uint32_t i = esp_random() & 31; if (i < 31) s += CHARS[i]; }
+    return s;
 }
 
 static String safePath(String p)
@@ -106,7 +115,7 @@ static void handleList()
     String dir = safePath(server.hasArg("d") ? server.arg("d") : "/");
     String html = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                   "<style>body{font:18px sans-serif;margin:16px}li{margin:10px 0}</style><h2>SD-Karte " + escapeHtml(dir) + "</h2>"
-                  "<form method=post action='/up?d=" + encodeUrl(dir) + "' enctype=multipart/form-data>"
+                  "<form method=post action='/up?d=" + encodeUrl(dir) + "&t=" + uploadToken + "' enctype=multipart/form-data>"
                   "<input type=file name=f><button>Zur Uhr senden</button></form><ul>";
     if (dir != "/") html += "<li><a href='/?d=/'>Zurück zum Anfang</a>";
     File root = SD_MMC.open(dir);
@@ -132,7 +141,8 @@ static void handleUploadData()
     HTTPUpload &u = server.upload();
     if (u.status == UPLOAD_FILE_START) {
         uploadOk = false;
-        if (!server.authenticate("uhr", password.c_str())) return;
+        uploadAllowed = server.authenticate("uhr", password.c_str()) && server.arg("t") == uploadToken;     // t: keine fremde Webseite
+        if (!uploadAllowed) return;
         String dir = safePath(server.arg("d"));
         if (!dir.endsWith("/")) dir += "/";
         upload = SD_MMC.open(safePath(dir + u.filename), FILE_WRITE);
@@ -146,7 +156,10 @@ static void handleUploadData()
 
 static void handleUploadDone()
 {
-    if (!authorized()) return;
+    bool checked = uploadAllowed;                 // am Anfang geprüft; nach langer Übertragung wäre die Anmeldung abgelaufen
+    uploadAllowed = false;
+    if (!checked && !authorized()) return;
+    if (server.arg("t") != uploadToken) { server.send(403, "text/plain", "Seite neu laden"); return; }
     server.send(200, "text/html; charset=utf-8",
                 String("<meta charset=utf-8>") + (uploadOk ? "Gespeichert." : "Fehler beim Speichern.") + " <a href='/'>Zurück</a>");
 }
@@ -156,7 +169,8 @@ String filesStart(bool useHotspot)
     filesStop();
     if (!sdMount()) return "Keine SD-Karte gefunden.";
 
-    password = String(10000000 + esp_random() % 90000000);
+    password = randomText(10);
+    uploadToken = randomText(20);
     String address;
     if (useHotspot) {
         WiFi.mode(WIFI_AP_STA);

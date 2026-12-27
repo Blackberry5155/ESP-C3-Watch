@@ -45,11 +45,15 @@ private val Light = lightColorScheme(
 data class AppSwitch(val pkg: String, val name: String, val on: Boolean)
 class WatchPage(
     val watch: WatchState, val steps: List<Step>, val found: List<Found>?, val outbox: List<Outbox.Item>, val gadgetbridge: Boolean,
-    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit
+    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit
 )
 class UpdatePage(
     val watch: WatchState, val state: Firmware.State, val releases: Result<List<Firmware.Release>>?, val reload: () -> Unit,
-    val install: (Firmware.Release) -> Unit, val pickFile: () -> Unit, val cancel: () -> Unit, val close: () -> Unit
+    val install: (Firmware.Release) -> Unit, val pickFile: () -> Unit, val cancel: () -> Unit, val close: () -> Unit, val app: AppPage
+)
+class AppPage(
+    val version: String, val state: Firmware.State, val releases: List<Firmware.Release>?,
+    val install: (Firmware.Release) -> Unit, val cancel: () -> Unit, val close: () -> Unit
 )
 class SettingsPage(
     val watch: WatchState, val steps: List<Step>, val apps: List<AppSwitch>, val enable: (String, Boolean) -> Unit, val quiet: Boolean,
@@ -88,6 +92,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
 @Composable private fun Watch(p: WatchPage, openSettings: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     if (p.watch.address == null) return Search(p)
+    if (p.watch.trust != Trust.OK) Pairing(p)
     Card {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(10.dp).background(if (p.watch.awake) colors.primary else colors.outline, CircleShape))
@@ -122,6 +127,35 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
                 }
                 if (item.status != Outbox.Status.SENDING) TextButton({ p.remove(item.id) }, Modifier.heightIn(min = 48.dp)) { Text("Löschen") }
             }
+        }
+    }
+}
+
+@Composable private fun Pairing(p: WatchPage) = Card {
+    val error = MaterialTheme.colorScheme.error
+    val steps = "Öffne an der Uhr „Mehr“, dann „Handy koppeln“. Tippe danach hier auf Koppeln und gib den Code ein, den die Uhr zeigt."
+    when (p.watch.trust) {
+        Trust.OLD -> {
+            Title("Verbindung ist ungeschützt")
+            Small("Die Firmware der Uhr ist älter als 2.2.0. Wer in der Nähe ist, könnte mitlesen. Aktualisiere die Uhr auf der Seite Update.", error)
+        }
+        Trust.CODE -> {
+            Title("Koppeln")
+            Small("Android fragt gleich nach einem Code. Gib die 6 Ziffern von der Uhr ein, innert 30 Sekunden. Kommt keine Frage, schau in die Benachrichtigungen.")
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        Trust.PAIR -> { Title("Uhr koppeln"); Small(steps); Big("Koppeln", click = p.pair) }
+        Trust.FAILED -> {
+            Title("Koppeln hat nicht geklappt")
+            Small(steps)
+            Small("Klappt es wieder nicht: Entferne „Bangle.js“ in den Bluetooth-Einstellungen von Android und versuche es noch einmal.")
+            Big("Nochmal koppeln", click = p.pair)
+        }
+        else -> {
+            Title("Die Uhr weist sich nicht aus")
+            Small("Die App sendet darum nichts. Das passiert, wenn die Kopplung an der Uhr gelöscht oder eine ältere Firmware aufgespielt wurde. Es könnte auch ein fremdes Gerät sein, das sich als deine Uhr ausgibt.", error)
+            Small("Ist es deine Uhr? $steps")
+            Big("Neu koppeln", click = p.pair)
         }
     }
 }
@@ -173,6 +207,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
     val installed = p.watch.firmware
     val state = p.state
     var older by rememberSaveable { mutableStateOf(false) }
+    if (p.app.state is Firmware.State.Busy) return PhoneApp(p.app)      // immer nur ein Update aufs Mal
     Card {
         Text("Software der Uhr", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Small(when { p.watch.asleep -> "Die Uhr schläft. Bitte zuerst ihre BOOT-Taste drücken."; !p.watch.awake -> "Die Uhr ist nicht verbunden."; installed.isNullOrEmpty() -> "Installiert: ältere Version"; else -> "Installiert: $installed" })
@@ -212,14 +247,15 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
         }
     }
     if (state !is Firmware.State.Idle) return
+    PhoneApp(p.app)
     Card {
-        Title("Eigene Version")
+        Title("Eigene Version für die Uhr")
         Small("Eine .bin-Datei vom Handy, zum Beispiel SmartWatch.ino.bin aus Arduino.")
         Second("Datei wählen", p.watch.awake, p.pickFile)
     }
     val all = p.releases?.getOrNull().orEmpty()
     if (all.isNotEmpty()) Card {
-        Title("Alle Versionen")
+        Title("Alle Versionen der Uhr")
         AnimatedVisibility(older) {
             Column {
                 for (r in all) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -229,6 +265,36 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
             }
         }
         Second(if (older) "Ausblenden" else "Anzeigen") { older = !older }
+    }
+}
+
+@Composable private fun PhoneApp(p: AppPage) = Card {
+    Title("Handy-App")
+    Small("Installiert: ${p.version}")
+    when (val state = p.state) {
+        is Firmware.State.Busy -> {
+            Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (state.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator({ state.progress }, Modifier.fillMaxWidth())
+            Small("Nach dem Installieren schliesst sich die App. Öffne sie danach wieder.")
+            Second("Abbrechen", click = p.cancel)
+        }
+        is Firmware.State.Done -> {
+            Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = if (state.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            Second("Weiter", click = p.close)
+        }
+        else -> {
+            val newest = p.releases?.firstOrNull()
+            when {
+                p.releases == null -> {}                                 // die Karte der Uhr zeigt Suche und Fehler
+                newest == null || !Protocol.isNewer(newest.version, p.version) -> Text("Die App ist aktuell.", color = MaterialTheme.colorScheme.primary)
+                else -> {
+                    Text("Neu: Version ${newest.version}")
+                    if (newest.notes.isNotEmpty()) Small(newest.notes.take(600))
+                    Big("App ${newest.version} installieren", true) { p.install(newest) }
+                }
+            }
+        }
     }
 }
 

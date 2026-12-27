@@ -1,2 +1,108 @@
 # ESP-C3-Watch
-software for esp32-c3 watch. Replacment software for ESP-Brookesia
+
+Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, dazu eine Android-App. Die Uhr zeigt Nachrichten und Anrufe, du kannst darauf antworten, Gemini fragen, navigieren und Schritte zählen.
+
+![Zifferblatt, Apps, Chat und Gemini auf der Uhr](docs/uhr.png)
+
+*Bilder aus der Simulation.*
+
+## Was sie kann
+- **WhatsApp und Signal:** lesen, antworten und neue Nachrichten schreiben, getippt oder gesprochen
+- **Anrufe:** Vibration und Anzeige, auch wenn die Uhr schläft
+- **Gemini:** Frage sprechen oder tippen, die Antwort steht auf der Uhr. Läuft über die Gemini-App am Handy, ohne API-Schlüssel
+- **Navigation:** Abbiegehinweise aus Google Maps und eine Karte von OpenStreetMap
+- **Alltag:** Schritte, Tempo, Musik, Wetter, Stoppuhr, Timer und Handysuche
+- **Updates:** Uhr und App holen neue Versionen von GitHub, die Uhr nimmt auch eine eigene `.bin`-Datei
+- **Schlaf:** Bei dunklem Display schläft die Uhr und schaut alle 5 Minuten nach Nachrichten
+
+## Was du brauchst
+- Waveshare ESP32-S3-Touch-AMOLED-2.06
+- Android-Handy ab Version 13
+- microSD-Karte für Kontakte, Einstellungen und Karten
+- Vibrationsmotor an den Lötpunkten P1/P2, wenn die Uhr vibrieren soll
+
+## Einrichten
+### 1. Uhr
+Beim ersten Mal per USB-Kabel mit der Arduino IDE:
+1. Im Boardverwalter **esp32 von Espressif 3.3.13** installieren.
+2. Im Bibliotheksverwalter **lvgl 8.4.0**, **ESP32_Display_Panel 2.0.0**, **ESP32_IO_Expander 2.0.0** und **esp-lib-utils 0.2.3** installieren.
+3. `SmartWatch/SmartWatch.ino` öffnen und unter **Werkzeuge** einstellen:
+
+   | Einstellung | Wert |
+   |---|---|
+   | Board | ESP32S3 Dev Module |
+   | PSRAM | OPI PSRAM |
+   | Flash Size | 16MB |
+   | Partition Scheme | 16M Flash (3MB APP/9.9MB FATFS) |
+   | USB CDC On Boot | Enabled |
+
+4. **Hochladen.** Meldet Arduino „Sketch zu gross“, stimmt das Partition Scheme nicht.
+
+Danach gehen Updates kabellos über die App.
+
+### 2. App
+1. Unter [Releases](https://github.com/Blackberry5155/ESP-C3-Watch/releases) die neuste `SmartWatch-App-….apk` am Handy laden und installieren.
+2. In der App unter **Einstellungen** der Reihe nach alles erlauben. Ist etwas gesperrt: App-Info → drei Punkte → **Eingeschränkte Einstellungen zulassen**.
+
+### 3. Koppeln
+1. An der Uhr **Mehr → Handy koppeln** öffnen.
+2. In der App **Uhr suchen** antippen und **Bangle.js xxxx** wählen.
+3. Die 6 Ziffern, die die Uhr zeigt, innert 30 Sekunden am Handy eingeben.
+
+![Die App: Übersicht, Update und Koppeln](docs/app.png)
+
+## Bedienen
+| Aktion | So geht es |
+|---|---|
+| Display ein und aus | BOOT-Taste kurz drücken |
+| Tiefschlaf ein und aus | BOOT-Taste 3 Sekunden halten |
+| Apps öffnen | auf dem Zifferblatt zur Seite wischen |
+| Zurück | nach rechts wischen |
+| Zum Zifferblatt | nach unten wischen |
+
+Alles Weitere steht in der [ausführlichen Anleitung](SmartWatch/README.md).
+
+## Aktualisieren
+In der App auf der Seite **Update**, an der Uhr dann **Installieren** antippen. Bricht die Übertragung ab, bleibt die alte Version.
+
+**Von Firmware 2.1.0 oder älter auf 2.2.0:** zuerst die App auf 1.3.0 bringen, dann die Uhr aktualisieren, dann einmal koppeln. Ältere Apps können sich mit der neuen Firmware nicht verbinden.
+
+## Sicherheit
+Geschützt ist:
+- **Bluetooth:** verschlüsselt, nur für gekoppelte Geräte. Koppeln braucht den Code vom Display. Ist schon ein Gerät gekoppelt, geht es nur, solange **Handy koppeln** offen ist.
+- **Echte Uhr:** Die App prüft bei jeder Verbindung ein Geheimnis, das sie beim Koppeln bekommen hat. Stimmt es nicht, sendet sie nichts.
+- **Updates:** Die App lädt nur aus den Releases dieses Repositorys und nur mit passender Prüfsumme. Die Uhr installiert erst nach dem Antippen von **Installieren**.
+- **Dateiseite:** Passwort und Schutz gegen fremde Webseiten, bei jedem Öffnen neu.
+
+Das solltest du wissen:
+- **Uhr verloren oder gestohlen:** Sie hat keine Bildschirmsperre. Wer sie hat, sieht Nachrichten und auch Codes aus Mitteilungen, solange dein Handy in der Nähe ist. Tippe dann in der App auf **Uhr entfernen**.
+- **Speicher:** Das WLAN-Passwort liegt unverschlüsselt in der Uhr, die Kontakte unverschlüsselt auf der SD-Karte.
+- **Dateiseite:** Sie nutzt HTTP. Wer im selben Netz ist, kann Dateien mitlesen. Nimm den Hotspot der Uhr oder ein Netz, dem du vertraust.
+- **Firmware:** Die Uhr prüft keine Signatur. Installiere eigene `.bin`-Dateien nur, wenn du weisst, woher sie kommen.
+- **Koppeln:** Fragt Android dabei nicht nach dem Code, brich ab. Dann ist es vielleicht nicht deine Uhr.
+- **Andere Dienste:** Das Wetter kommt von open-meteo.com (Standort auf etwa einen Kilometer gerundet), die Karte von OpenStreetMap. Beide sehen, welche Gegend abgefragt wird.
+- **Stören:** Ein Gerät in der Nähe kann die Verbindung stören oder die Uhr aufwecken, aber keine Daten lesen.
+
+Eine Lücke gefunden? Bitte nicht als öffentliches Issue melden, sondern unter **Security → Report a vulnerability**, falls angeboten.
+
+## Selbst bauen
+```sh
+# Firmware
+arduino-cli compile -b esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,CDCOnBoot=cdc --output-dir out SmartWatch
+
+# App: prüfen und bauen
+cd SmartWatch-App
+./gradlew testDebugUnitTest assembleDebug
+```
+Wie Releases entstehen und signiert werden, steht in der [Anleitung](SmartWatch/README.md#update).
+
+## Aufbau
+| Ordner | Inhalt |
+|---|---|
+| `SmartWatch/` | Firmware der Uhr |
+| `SmartWatch-App/` | Android-App (Kotlin, Compose) |
+| `ESP-Watch/` | erstes Programm, wird nicht mehr weiterentwickelt |
+| `backup_SmartWatch_v1` bis `v5` | alte Stände, ohne die Sicherheitskorrekturen |
+
+## Lizenz
+[MIT](LICENSE)

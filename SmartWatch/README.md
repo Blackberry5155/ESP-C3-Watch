@@ -1,13 +1,23 @@
 # SmartWatch (Waveshare ESP32-S3-Touch-AMOLED-2.06)
 
+Überblick und Einrichtung: [README](../README.md)
+
 Arduino IDE: **ESP32S3 Dev Module**, PSRAM **OPI PSRAM**, Flash Size **16MB**, Partition Scheme **16M Flash (3MB APP/9.9MB FATFS)**, USB CDC On Boot **Enabled**.
 
 ## Handy verbinden (Android 13 oder neuer)
 Die eigene App in `SmartWatch-App/` ersetzt Gadgetbridge.
 1. In Gadgetbridge die Uhr trennen oder Gadgetbridge entfernen.
-2. `SmartWatch.apk` am Handy öffnen und installieren.
-3. In der App **Uhr suchen** antippen und **Bangle.js xxxx** wählen. Nicht über die Android-Bluetooth-Einstellungen koppeln.
+2. Unter [Releases](https://github.com/Blackberry5155/ESP-C3-Watch/releases) die neuste `SmartWatch-App-….apk` am Handy laden, öffnen und installieren.
+3. An der Uhr **Mehr → Handy koppeln** öffnen. In der App **Uhr suchen** antippen, **Bangle.js xxxx** wählen und den Code der Uhr innert 30 Sekunden eingeben. Nicht über die Android-Bluetooth-Einstellungen koppeln.
 4. Unter **Einstellungen** der Reihe nach alles erlauben. Sind Mitteilungszugriff oder Bedienungshilfe gesperrt: App-Info → drei Punkte → **Eingeschränkte Einstellungen zulassen**.
+
+### Kopplung
+- Die Verbindung ist verschlüsselt. Ohne Kopplung nimmt die Uhr nichts an und zeigt „nicht verbunden“.
+- Ist noch kein Gerät gekoppelt, lässt die Uhr es bei eingeschaltetem Display jederzeit zu. Sonst nur, solange **Mehr → Handy koppeln** offen ist (höchstens 3 Minuten). Drei Geräte haben Platz, ein viertes ersetzt das älteste.
+- **Alle Kopplungen löschen** steht auf derselben Seite. Danach in der App auf **Neu koppeln** tippen.
+- Meldet die App „Die Uhr weist sich nicht aus“, wurde die Kopplung an der Uhr gelöscht, eine ältere Firmware aufgespielt, oder es ist nicht deine Uhr.
+- Klappt das Koppeln nicht, **Bangle.js** in den Bluetooth-Einstellungen von Android entfernen und es nochmals versuchen.
+- Mit Firmware vor 2.2.0 verbindet sich die App noch ohne Schutz, damit das Update möglich ist, und warnt davor.
 
 Nach einem Neustart des Handys einmal entsperren. Wetter kommt von open-meteo.com; dafür geht der auf etwa einen Kilometer gerundete Standort dorthin.
 
@@ -73,12 +83,14 @@ Die Navigationsseite zeigt eine Karte von OpenStreetMap um die eigene Position (
 
 ## Update
 Die Version der Uhr steht unter **Mehr**. In der Handy-App unter **Update** (Display der Uhr dabei einschalten):
-- **Neuste Version:** kommt aus den GitHub-Releases dieses Repositorys, ältere stehen unter **Alle Versionen**.
-- **Eigene Version:** in der Arduino IDE **Sketch → Kompilierte Binärdatei exportieren**, die Datei `SmartWatch.ino.bin` (nicht `merged` oder `bootloader`) aufs Handy kopieren und wählen.
+- **Neuste Version:** kommt aus den GitHub-Releases dieses Repositorys, ältere stehen unter **Alle Versionen der Uhr**.
+- **Eigene Version für die Uhr:** in der Arduino IDE **Sketch → Kompilierte Binärdatei exportieren**, die Datei `SmartWatch.ino.bin` (nicht `merged` oder `bootloader`) aufs Handy kopieren und wählen.
 
-An der Uhr mit **Installieren** bestätigen. Bricht die Übertragung ab, bleibt die alte Version. Ohne Handy geht es auch mit `tools/update.html` in Chrome am PC: an der Uhr **Mehr → Update über Bluetooth** öffnen und am Handy Bluetooth ausschalten.
+An der Uhr mit **Installieren** bestätigen. Bricht die Übertragung ab, bleibt die alte Version. Ohne Handy geht es auch mit `tools/update.html` in Chrome am PC: an der Uhr **Mehr → Update vom Handy** öffnen und am Handy Bluetooth ausschalten. Beim ersten Mal den PC vorher über **Mehr → Handy koppeln** koppeln.
 
-Ein Release entsteht von selbst: `FW_VERSION` in `app.h` erhöhen und auf `main` übernehmen.
+Die Handy-App aktualisiert sich auf derselben Seite unter **Handy-App**. Beim ersten Mal fragt Android, ob die App Apps installieren darf.
+
+Ein Release der Uhr entsteht von selbst: `FW_VERSION` in `app.h` erhöhen und auf `main` übernehmen. Die Handy-App hat eigene Releases mit dem Tag `app-<versionName>` und einer Datei `SmartWatch-App-<versionName>.apk`. `versionName` und `versionCode` stehen in `SmartWatch-App/app/build.gradle.kts`, beide erhöhen. Auch das geht auf `main` von selbst, wenn im Repository unter **Settings → Secrets and variables → Actions** die Secrets `SMARTWATCH_KEYSTORE_BASE64` (die Schlüsseldatei als Base64) und `SMARTWATCH_KEYSTORE_PASSWORD` stehen.
 
 ## Handy-App bauen
 `SmartWatch-App/` in Android Studio öffnen oder dort `./gradlew assembleRelease` ausführen. Der Schlüssel kommt über `SMARTWATCH_KEYSTORE` (Pfad) und `SMARTWATCH_KEYSTORE_PASSWORD`. Nur mit demselben Schlüssel lässt sich eine neue APK über die alte installieren.
@@ -88,8 +100,8 @@ Ist das Display aus, schläft die ganze Uhr, siehe „Schlaf bei dunklem Display
 
 ## Grenzen
 - Google Maps: nur Abbiegehinweise vom Handy, keine Karte.
-- Dateien: einfache Webseite ohne Verschlüsselung, nur in vertrauten Netzen oder über den Hotspot nutzen.
-- Bluetooth ist ohne Kopplung: Ist kein Handy verbunden, kann sich ein fremdes Gerät in der Nähe verbinden.
+- Dateien: Webseite mit Passwort, aber ohne Verschlüsselung. Nur in vertrauten Netzen oder über den Hotspot nutzen.
+- Was geschützt ist und was nicht, steht im Abschnitt [Sicherheit](../README.md#sicherheit).
 
 ## Prüfen über USB
 Schläft die Uhr, fehlt der USB-Anschluss am PC: BOOT drücken. Im seriellen Monitor: `a` prüft das Mikrofon 2 Sekunden lang, `v` vibriert, `b` wirkt wie die BOOT-Taste.

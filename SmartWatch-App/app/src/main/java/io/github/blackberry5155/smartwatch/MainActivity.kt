@@ -48,7 +48,8 @@ class MainActivity : ComponentActivity() {
             val watch by Hub.watch.collectAsState()
             val outbox by Hub.outbox.items.collectAsState()
             val firmware by Firmware.state.collectAsState()
-            var releases by remember { mutableStateOf<Result<List<Firmware.Release>>?>(null) }
+            val update by AppUpdate.state.collectAsState()
+            var releases by remember { mutableStateOf<Result<Firmware.Releases>?>(null) }
             val scope = rememberCoroutineScope()
             fun load() { releases = null; scope.launch { releases = runCatching { Firmware.releases() } } }
             LaunchedEffect(Unit) { load() }
@@ -60,9 +61,11 @@ class MainActivity : ComponentActivity() {
             var quiet by remember { mutableStateOf(Hub.settings.getBoolean("dnd", true)) }
             SmartWatchTheme {
                 Main(
-                    WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove),
-                    UpdatePage(watch, firmware, releases, ::load, { r -> Firmware.install(r.version) { Firmware.download(r, it) } },
-                        { file.launch(arrayOf("*/*")) }, Firmware::cancel, { Firmware.state.value = Firmware.State.Idle }),
+                    WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove, Hub::pairAgain),
+                    UpdatePage(watch, firmware, releases?.map { it.watch }, ::load, { r -> Firmware.install(r.version) { Firmware.download(r, progress = it) } },
+                        { file.launch(arrayOf("*/*")) }, Firmware::cancel, { Firmware.state.value = Firmware.State.Idle },
+                        AppPage(BuildConfig.VERSION_NAME, update, releases?.getOrNull()?.app, { AppUpdate.install(this, it) }, { AppUpdate.cancel(this) },
+                            { AppUpdate.state.value = Firmware.State.Idle })),
                     SettingsPage(watch, steps, apps, { pkg, on -> Hub.messages.enable(pkg, on); loadApps() }, quiet,
                         { quiet = it; Hub.settings.edit().putBoolean("dnd", it).apply() }, { Speech(this).download() }, ::shareLog,
                         { WatchService.stop(this); Hub.pair(null) }, ::appInfo)

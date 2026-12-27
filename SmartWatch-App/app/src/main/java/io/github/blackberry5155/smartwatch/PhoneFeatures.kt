@@ -248,7 +248,12 @@ object Http {
             return use(c)
         } finally { c.disconnect() }
     }
-    fun text(address: String) = open(address) { it.inputStream.bufferedReader().readText() }
+    fun text(address: String) = open(address) {
+        val data = it.inputStream.readNBytes(MAX_TEXT + 1)
+        if (data.size > MAX_TEXT) throw java.io.IOException("Die Antwort ist zu gross.")
+        String(data)
+    }
+    private const val MAX_TEXT = 4 * 1024 * 1024
 }
 
 /** „Handy klingeln lassen“, auch bei Lautlos. Hört nach einer Minute von selbst auf. */

@@ -1,3 +1,4 @@
+# Fremde Actions sind auf einen Commit festgelegt, damit niemand sie nachträglich austauschen kann.
 # Prüft Firmware und App. Auf main entsteht für jede neue FW_VERSION ein Release, das die Handy-App als Update anbietet.
 name: Build
 on:
@@ -11,8 +12,10 @@ jobs:
   firmware:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
       - name: Firmware bauen
         run: |
           arduino-cli config init
@@ -21,7 +24,7 @@ jobs:
           arduino-cli core install esp32:esp32@3.3.13
           arduino-cli lib install lvgl@8.4.0 ESP32_Display_Panel@2.0.0 ESP32_IO_Expander@2.0.0 esp-lib-utils@0.2.3
           arduino-cli compile -b esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,CDCOnBoot=cdc --output-dir out SmartWatch
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: firmware
           path: out/SmartWatch.ino.bin
@@ -32,8 +35,10 @@ jobs:
       run:
         working-directory: SmartWatch-App
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 21
@@ -48,8 +53,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: firmware
       - name: Release anlegen, falls die Version neu ist
@@ -59,3 +66,50 @@ jobs:
           if gh release view "v$version" > /dev/null 2>&1; then echo "v$version gibt es schon"; exit 0; fi
           mv SmartWatch.ino.bin "SmartWatch-$version.bin"
           gh release create "v$version" "SmartWatch-$version.bin" --target "$GITHUB_SHA" --title "SmartWatch $version" --notes "$(git log -1 --format=%b | grep -v -E '^(Co-Authored-By|Claude-Session):' || true)"
+
+  # Braucht die Secrets SMARTWATCH_KEYSTORE_BASE64 und SMARTWATCH_KEYSTORE_PASSWORD, sonst entsteht kein App-Release.
+  release-app:
+    if: github.event_name == 'push'
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Ist die App-Version neu?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.SMARTWATCH_KEYSTORE_BASE64 != '' }}
+        run: |
+          version=$(sed -n 's/.*versionName = "\([0-9.]*\)".*/\1/p' SmartWatch-App/app/build.gradle.kts)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "app-$version" > /dev/null 2>&1; then echo "app-$version gibt es schon"
+          elif [ "$HAS_KEY" != true ]; then echo "::warning::App $version nicht veröffentlicht: das Secret SMARTWATCH_KEYSTORE_BASE64 fehlt"
+          else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.check.outputs.new
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Signieren
+        if: steps.check.outputs.new
+        env:
+          KEYSTORE: ${{ secrets.SMARTWATCH_KEYSTORE_BASE64 }}
+          SMARTWATCH_KEYSTORE_PASSWORD: ${{ secrets.SMARTWATCH_KEYSTORE_PASSWORD }}
+        run: |
+          export SMARTWATCH_KEYSTORE="$RUNNER_TEMP/key.jks"
+          echo "$KEYSTORE" | base64 -d > "$SMARTWATCH_KEYSTORE"
+          trap 'rm -f "$SMARTWATCH_KEYSTORE"' EXIT
+          (cd SmartWatch-App && ./gradlew assembleRelease)
+      - name: Release anlegen
+        if: steps.check.outputs.new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          cp SmartWatch-App/app/build/outputs/apk/release/app-release.apk "SmartWatch-App-$VERSION.apk"
+          gh release create "app-$VERSION" "SmartWatch-App-$VERSION.apk" --latest=false --target "$GITHUB_SHA" --title "Handy-App $VERSION" --notes "$(git log -1 --format=%b | grep -v -E '^(Co-Authored-By|Claude-Session):' || true)"

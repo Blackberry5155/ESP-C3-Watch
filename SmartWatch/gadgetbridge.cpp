@@ -99,8 +99,12 @@ String jsonQuote(const String &s)                 // nur ASCII senden, Umlaute a
     const uint8_t *p = (const uint8_t *)s.c_str();
     while (*p) {
         uint32_t c = *p++;
-        if (c >= 0xE0) { c = (c & 0x0F) << 12; c |= (*p++ & 0x3F) << 6; c |= (*p++ & 0x3F); }
-        else if (c >= 0xC0) { c = (c & 0x1F) << 6; c |= (*p++ & 0x3F); }
+        if (c >= 0x80) {                          // UTF-8; abgeschnittene Zeichen nicht über das Ende hinaus lesen
+            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+            c = more ? c & (0x3F >> more) : '?';
+            for (; more && (*p & 0xC0) == 0x80; more--) c = c << 6 | (*p++ & 0x3F);
+            if (more || c > 0xFFFF) c = '?';
+        }
         if (c == '"' || c == '\\') { out += '\\'; out += (char)c; }
         else if (c >= 32 && c < 127) out += (char)c;
         else { char u[8]; snprintf(u, sizeof(u), "\\u%04x", (unsigned)c); out += u; }

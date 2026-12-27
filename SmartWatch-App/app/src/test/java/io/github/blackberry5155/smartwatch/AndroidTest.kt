@@ -97,6 +97,20 @@ class AndroidTest {
         val r = Firmware.parse("""[{"tag_name":"v2.9.0","body":"b","published_at":"2027-01-02T00:00:00Z","assets":[{"name":"x.bin","browser_download_url":"u","size":5,"digest":"sha256:ab"}]},
             {"tag_name":"v3.0.0","draft":true,"assets":[]},{"tag_name":"v2.5.0","assets":[]},{"tag_name":"v2.10.0","assets":[{"name":"x.bin","browser_download_url":"u","size":5,"digest":null}]}]""")
         assertEquals(listOf("2.10.0", "2.9.0"), r.map { it.version }); assertEquals("ab", r[1].sha256); assertNull(r[0].sha256)
+        val both = """[{"tag_name":"app-1.10.0","assets":[{"name":"SmartWatch-App-1.10.0.apk","browser_download_url":"a","size":7,"digest":null}]},
+            {"tag_name":"v2.1.0","assets":[{"name":"x.bin","browser_download_url":"u","size":5,"digest":null}]},{"tag_name":"app-1.9.0","assets":[{"name":"y.apk","browser_download_url":"b","size":7,"digest":null}]}]"""
+        assertEquals(listOf("2.1.0"), Firmware.parse(both).map { it.version })
+        assertEquals(listOf("1.10.0", "1.9.0"), Firmware.parse(both, "app-", ".apk").map { it.version })
+    }
+    @Test fun `Antwort von Android auf das App-Update`() {
+        fun answer(status: Int, id: Int = 0) = AppUpdate.Result().onReceive(app, Intent().putExtra("android.content.pm.extra.STATUS", status)
+            .putExtra("android.content.pm.extra.SESSION_ID", id).putExtra(Intent.EXTRA_INTENT, Intent("frage")))
+        AppUpdate.state.value = Firmware.State.Idle
+        answer(3, 99); assertEquals("fremde Sitzung", Firmware.State.Idle, AppUpdate.state.value)
+        answer(-1); assertEquals("frage", shadowOf(app as android.app.Application).nextStartedActivity.action)
+        answer(3); assertTrue((AppUpdate.state.value as Firmware.State.Done).text.contains("nicht bestätigt"))
+        answer(0); assertTrue((AppUpdate.state.value as Firmware.State.Done).ok)
+        AppUpdate.state.value = Firmware.State.Idle
     }
     @Test fun `Postausgang wartet, wenn das Handy gesperrt ist`() {
         val prefs = app.getSharedPreferences("t", 0)
@@ -112,6 +126,30 @@ class AndroidTest {
         assertEquals(2, box.items.value.size); assertEquals(Outbox.Status.FAILED, box.items.value[0].status)
         val again = Outbox(app, prefs, messages, Hub.contacts) { told.add(it) }
         again.report(); assertTrue(told.last(), told.last().contains("\"id\":6,\"msg\":\"nicht gesendet"))
+    }
+
+    @Test fun `Nur eine Uhr mit dem richtigen Geheimnis gilt`() {
+        val prefs = app.getSharedPreferences("t", 0); val keys = WatchKeys(prefs); val a = "3C:DC:75:AA:01:FE"
+        assertEquals(WatchKeys.Next.LEGACY, keys.next(a, false)); assertEquals(WatchKeys.Next.PAIR, keys.next(a, true))
+        val secret = ByteArray(16) { (it * 17).toByte() }; val nonce = ByteArray(16) { (200 + it).toByte() }
+        keys[a] = secret
+        assertArrayEquals(secret, WatchKeys(prefs)[a])
+        assertEquals(WatchKeys.Next.CHECK, keys.next(a, true)); assertEquals("kein Rückschritt", WatchKeys.Next.REFUSE, keys.next(a, false))
+        assertEquals("andere Uhr", WatchKeys.Next.PAIR, keys.next("00:11:22:33:44:55", true))
+        val good = WatchKeys.answer(secret, nonce)
+        assertEquals("wie auf der Uhr", "1da48c58515d599f1968f15c2e10c3b3", good.joinToString("") { "%02x".format(it) })
+        assertTrue(WatchKeys.genuine(secret, nonce, good))
+        assertFalse(WatchKeys.genuine(secret, nonce, null)); assertFalse(WatchKeys.genuine(secret, nonce, ByteArray(0)))
+        assertFalse(WatchKeys.genuine(secret, nonce, good.copyOf(8))); assertFalse(WatchKeys.genuine(secret, ByteArray(16), good))
+        keys[a] = null; assertNull(keys[a]); assertEquals(WatchKeys.Next.LEGACY, keys.next(a, false))
+        prefs.edit().putString("key $a", "zz").commit(); assertNull(keys[a])
+    }
+    @Test fun `Downloads nur aus dem eigenen Repository und mit Pruefsumme`() {
+        val ok = "https://github.com/Blackberry5155/ESP-C3-Watch/releases/download/v2.2.0/x.bin"; val sum = "a".repeat(64)
+        fun r(url: String, sha: String?) = Firmware.Release("2.2.0", "", "", url, 5, sha)
+        Firmware.checkSource(r(ok, sum))
+        for (bad in listOf(r(ok, null), r(ok, "ab"), r("http" + ok.drop(5), sum), r("https://github.com/Fremd/ESP-C3-Watch/releases/download/x.bin", sum), r("https://github.com.example.org/x.bin", sum)))
+            assertThrows(Problem::class.java) { Firmware.checkSource(bad) }
     }
 
     // ---------- Bilder der Seiten ----------
@@ -130,7 +168,7 @@ class AndroidTest {
         phone("IDLE")
         assertEquals(listOf(true, true, false, false), rings)
     }
-    private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle) {
+    private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle, phone: Firmware.State = Firmware.State.Idle) {
         fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
         val steps = listOf(s("Bluetooth", true), s("Zugriff auf Mitteilungen", ok, true), s("Bedienungshilfe", ok, true), s("Kontakte", true))
         val box = if (!ok) emptyList() else listOf(Outbox.Item(1, ChatApp.WHATSAPP, "Anna Müller", "Ich bin in zehn Minuten da, fangt schon mal an", 0, Outbox.Status.WAITING, "wartet: Handy entsperren"),
@@ -138,12 +176,12 @@ class AndroidTest {
         val releases = Result.success(listOf(Firmware.Release("2.1.0", "2027-01-10", "Neue Zifferblätter", "u", 1, null), Firmware.Release("2.0.0", "2026-12-27", "", "u", 1, null)))
         compose.setContent {
             SmartWatchTheme(dark) {
-                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}),
-                    UpdatePage(watch, state, releases, {}, {}, {}, {}, {}),
+                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}),
+                    UpdatePage(watch, state, releases, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
                     SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}), tab)
             }
         }
-        if (state is Firmware.State.Busy) compose.mainClock.autoAdvance = false
+        if (state is Firmware.State.Busy || phone is Firmware.State.Busy) compose.mainClock.autoAdvance = false
         val dir = File(System.getProperty("java.io.tmpdir"), "smartwatch-bilder").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { 
             val view = compose.activity.window.decorView
@@ -154,8 +192,12 @@ class AndroidTest {
     private val connected get() = WatchState("a", true, 87, "2.0.0", (0L..6L).associate { LocalDate.now().minusDays(it).format(DateTimeFormatter.BASIC_ISO_DATE) to (4200 + it.toInt() * 1337 % 7000) })
     @Test fun uhr() { page("uhr", 0, true, connected, true); compose.onNodeWithText("Uhr suchen").assertIsDisplayed() }
     @Test fun schlaf() { page("schlaf", 0, true, connected.copy(connected = false, asleep = true), true); compose.onNodeWithText("Uhr schläft").assertIsDisplayed(); compose.onNodeWithText("Uhr suchen").assertDoesNotExist() }
+    @Test fun koppeln() { page("koppeln", 0, true, connected.copy(connected = false, trust = Trust.PAIR), true); compose.onNodeWithText("Koppeln").assertIsEnabled() }
+    @Test fun fremd() { page("fremd", 0, false, connected.copy(connected = false, trust = Trust.LOST), true); compose.onNodeWithText("Neu koppeln").assertIsEnabled() }
+    @Test fun code() { page("code", 0, true, connected.copy(connected = false, trust = Trust.CODE), true, Firmware.State.Busy("", null)) }
     @Test fun suche() { page("suche", 0, true, WatchState(), false) }
     @Test fun update() { page("update", 1, true, connected, true); compose.onNodeWithText("Version 2.1.0 installieren").assertIsEnabled(); compose.onNodeWithText("Anzeigen").performClick(); compose.onNodeWithText("2027-01-10").assertExists() }
+    @Test fun appLaden() { page("app-laden", 1, true, connected, true, phone = Firmware.State.Busy("Die App wird geladen", 0.42f)) }
     @Test fun laden() { page("laden", 1, false, connected, true, Firmware.State.Busy("Wird auf die Uhr übertragen", 0.42f)) }
     @Test fun einstellungen() { page("einstellungen", 2, false, connected, false) }
 }
