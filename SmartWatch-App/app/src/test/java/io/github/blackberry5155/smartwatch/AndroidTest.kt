@@ -97,6 +97,20 @@ class AndroidTest {
         val r = Firmware.parse("""[{"tag_name":"v2.9.0","body":"b","published_at":"2027-01-02T00:00:00Z","assets":[{"name":"x.bin","browser_download_url":"u","size":5,"digest":"sha256:ab"}]},
             {"tag_name":"v3.0.0","draft":true,"assets":[]},{"tag_name":"v2.5.0","assets":[]},{"tag_name":"v2.10.0","assets":[{"name":"x.bin","browser_download_url":"u","size":5,"digest":null}]}]""")
         assertEquals(listOf("2.10.0", "2.9.0"), r.map { it.version }); assertEquals("ab", r[1].sha256); assertNull(r[0].sha256)
+        val both = """[{"tag_name":"app-1.10.0","assets":[{"name":"SmartWatch-App-1.10.0.apk","browser_download_url":"a","size":7,"digest":null}]},
+            {"tag_name":"v2.1.0","assets":[{"name":"x.bin","browser_download_url":"u","size":5,"digest":null}]},{"tag_name":"app-1.9.0","assets":[{"name":"y.apk","browser_download_url":"b","size":7,"digest":null}]}]"""
+        assertEquals(listOf("2.1.0"), Firmware.parse(both).map { it.version })
+        assertEquals(listOf("1.10.0", "1.9.0"), Firmware.parse(both, "app-", ".apk").map { it.version })
+    }
+    @Test fun `Antwort von Android auf das App-Update`() {
+        fun answer(status: Int, id: Int = 0) = AppUpdate.Result().onReceive(app, Intent().putExtra("android.content.pm.extra.STATUS", status)
+            .putExtra("android.content.pm.extra.SESSION_ID", id).putExtra(Intent.EXTRA_INTENT, Intent("frage")))
+        AppUpdate.state.value = Firmware.State.Idle
+        answer(3, 99); assertEquals("fremde Sitzung", Firmware.State.Idle, AppUpdate.state.value)
+        answer(-1); assertEquals("frage", shadowOf(app as android.app.Application).nextStartedActivity.action)
+        answer(3); assertTrue((AppUpdate.state.value as Firmware.State.Done).text.contains("nicht bestätigt"))
+        answer(0); assertTrue((AppUpdate.state.value as Firmware.State.Done).ok)
+        AppUpdate.state.value = Firmware.State.Idle
     }
     @Test fun `Postausgang wartet, wenn das Handy gesperrt ist`() {
         val prefs = app.getSharedPreferences("t", 0)
@@ -130,7 +144,7 @@ class AndroidTest {
         phone("IDLE")
         assertEquals(listOf(true, true, false, false), rings)
     }
-    private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle) {
+    private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle, phone: Firmware.State = Firmware.State.Idle) {
         fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
         val steps = listOf(s("Bluetooth", true), s("Zugriff auf Mitteilungen", ok, true), s("Bedienungshilfe", ok, true), s("Kontakte", true))
         val box = if (!ok) emptyList() else listOf(Outbox.Item(1, ChatApp.WHATSAPP, "Anna Müller", "Ich bin in zehn Minuten da, fangt schon mal an", 0, Outbox.Status.WAITING, "wartet: Handy entsperren"),
@@ -139,11 +153,11 @@ class AndroidTest {
         compose.setContent {
             SmartWatchTheme(dark) {
                 Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}),
-                    UpdatePage(watch, state, releases, {}, {}, {}, {}, {}),
+                    UpdatePage(watch, state, releases, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
                     SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}), tab)
             }
         }
-        if (state is Firmware.State.Busy) compose.mainClock.autoAdvance = false
+        if (state is Firmware.State.Busy || phone is Firmware.State.Busy) compose.mainClock.autoAdvance = false
         val dir = File(System.getProperty("java.io.tmpdir"), "smartwatch-bilder").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { 
             val view = compose.activity.window.decorView
@@ -156,6 +170,7 @@ class AndroidTest {
     @Test fun schlaf() { page("schlaf", 0, true, connected.copy(connected = false, asleep = true), true); compose.onNodeWithText("Uhr schläft").assertIsDisplayed(); compose.onNodeWithText("Uhr suchen").assertDoesNotExist() }
     @Test fun suche() { page("suche", 0, true, WatchState(), false) }
     @Test fun update() { page("update", 1, true, connected, true); compose.onNodeWithText("Version 2.1.0 installieren").assertIsEnabled(); compose.onNodeWithText("Anzeigen").performClick(); compose.onNodeWithText("2027-01-10").assertExists() }
+    @Test fun appLaden() { page("app-laden", 1, true, connected, true, phone = Firmware.State.Busy("Die App wird geladen", 0.42f)) }
     @Test fun laden() { page("laden", 1, false, connected, true, Firmware.State.Busy("Wird auf die Uhr übertragen", 0.42f)) }
     @Test fun einstellungen() { page("einstellungen", 2, false, connected, false) }
 }

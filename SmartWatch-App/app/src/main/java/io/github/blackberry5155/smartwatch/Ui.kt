@@ -49,7 +49,11 @@ class WatchPage(
 )
 class UpdatePage(
     val watch: WatchState, val state: Firmware.State, val releases: Result<List<Firmware.Release>>?, val reload: () -> Unit,
-    val install: (Firmware.Release) -> Unit, val pickFile: () -> Unit, val cancel: () -> Unit, val close: () -> Unit
+    val install: (Firmware.Release) -> Unit, val pickFile: () -> Unit, val cancel: () -> Unit, val close: () -> Unit, val app: AppPage
+)
+class AppPage(
+    val version: String, val state: Firmware.State, val releases: List<Firmware.Release>?,
+    val install: (Firmware.Release) -> Unit, val cancel: () -> Unit, val close: () -> Unit
 )
 class SettingsPage(
     val watch: WatchState, val steps: List<Step>, val apps: List<AppSwitch>, val enable: (String, Boolean) -> Unit, val quiet: Boolean,
@@ -173,6 +177,7 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
     val installed = p.watch.firmware
     val state = p.state
     var older by rememberSaveable { mutableStateOf(false) }
+    if (p.app.state is Firmware.State.Busy) return PhoneApp(p.app)      // immer nur ein Update aufs Mal
     Card {
         Text("Software der Uhr", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Small(when { p.watch.asleep -> "Die Uhr schläft. Bitte zuerst ihre BOOT-Taste drücken."; !p.watch.awake -> "Die Uhr ist nicht verbunden."; installed.isNullOrEmpty() -> "Installiert: ältere Version"; else -> "Installiert: $installed" })
@@ -212,14 +217,15 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
         }
     }
     if (state !is Firmware.State.Idle) return
+    PhoneApp(p.app)
     Card {
-        Title("Eigene Version")
+        Title("Eigene Version für die Uhr")
         Small("Eine .bin-Datei vom Handy, zum Beispiel SmartWatch.ino.bin aus Arduino.")
         Second("Datei wählen", p.watch.awake, p.pickFile)
     }
     val all = p.releases?.getOrNull().orEmpty()
     if (all.isNotEmpty()) Card {
-        Title("Alle Versionen")
+        Title("Alle Versionen der Uhr")
         AnimatedVisibility(older) {
             Column {
                 for (r in all) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -229,6 +235,36 @@ fun Main(watch: WatchPage, update: UpdatePage, settings: SettingsPage, start: In
             }
         }
         Second(if (older) "Ausblenden" else "Anzeigen") { older = !older }
+    }
+}
+
+@Composable private fun PhoneApp(p: AppPage) = Card {
+    Title("Handy-App")
+    Small("Installiert: ${p.version}")
+    when (val state = p.state) {
+        is Firmware.State.Busy -> {
+            Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (state.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator({ state.progress }, Modifier.fillMaxWidth())
+            Small("Nach dem Installieren schliesst sich die App. Öffne sie danach wieder.")
+            Second("Abbrechen", click = p.cancel)
+        }
+        is Firmware.State.Done -> {
+            Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = if (state.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            Second("Weiter", click = p.close)
+        }
+        else -> {
+            val newest = p.releases?.firstOrNull()
+            when {
+                p.releases == null -> {}                                 // die Karte der Uhr zeigt Suche und Fehler
+                newest == null || !Protocol.isNewer(newest.version, p.version) -> Text("Die App ist aktuell.", color = MaterialTheme.colorScheme.primary)
+                else -> {
+                    Text("Neu: Version ${newest.version}")
+                    if (newest.notes.isNotEmpty()) Small(newest.notes.take(600))
+                    Big("App ${newest.version} installieren", true) { p.install(newest) }
+                }
+            }
+        }
     }
 }
 

@@ -59,3 +59,41 @@ jobs:
           if gh release view "v$version" > /dev/null 2>&1; then echo "v$version gibt es schon"; exit 0; fi
           mv SmartWatch.ino.bin "SmartWatch-$version.bin"
           gh release create "v$version" "SmartWatch-$version.bin" --target "$GITHUB_SHA" --title "SmartWatch $version" --notes "$(git log -1 --format=%b | grep -v -E '^(Co-Authored-By|Claude-Session):' || true)"
+
+  # Braucht die Secrets SMARTWATCH_KEYSTORE_BASE64 und SMARTWATCH_KEYSTORE_PASSWORD, sonst entsteht kein App-Release.
+  release-app:
+    if: github.event_name == 'push'
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEYSTORE: ${{ secrets.SMARTWATCH_KEYSTORE_BASE64 }}
+      SMARTWATCH_KEYSTORE_PASSWORD: ${{ secrets.SMARTWATCH_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ist die App-Version neu?
+        id: check
+        run: |
+          version=$(sed -n 's/.*versionName = "\([0-9.]*\)".*/\1/p' SmartWatch-App/app/build.gradle.kts)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "app-$version" > /dev/null 2>&1; then echo "app-$version gibt es schon"
+          elif [ -z "$KEYSTORE" ]; then echo "::warning::App $version nicht veröffentlicht: das Secret SMARTWATCH_KEYSTORE_BASE64 fehlt"
+          else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.check.outputs.new
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Signieren und Release anlegen
+        if: steps.check.outputs.new
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          export SMARTWATCH_KEYSTORE="$RUNNER_TEMP/key.jks"
+          echo "$KEYSTORE" | base64 -d > "$SMARTWATCH_KEYSTORE"
+          (cd SmartWatch-App && ./gradlew assembleRelease)
+          cp SmartWatch-App/app/build/outputs/apk/release/app-release.apk "SmartWatch-App-$VERSION.apk"
+          gh release create "app-$VERSION" "SmartWatch-App-$VERSION.apk" --latest=false --target "$GITHUB_SHA" --title "Handy-App $VERSION" --notes "$(git log -1 --format=%b | grep -v -E '^(Co-Authored-By|Claude-Session):' || true)"

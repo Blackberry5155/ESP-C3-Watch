@@ -19,17 +19,22 @@ object Firmware {
     val state = MutableStateFlow<State>(State.Idle)
     private var job: Job? = null
 
-    fun parse(json: String): List<Release> {
+    /** Die Uhr hat Releases „v2.1.0“ mit .bin, die Handy-App „app-1.2.0“ mit .apk. */
+    fun parse(json: String, tag: String = "v", type: String = ".bin"): List<Release> {
         val all = JSONArray(json)
-        return (0 until all.length()).map(all::getJSONObject).filter { !it.optBoolean("draft") }.mapNotNull { r ->
+        return (0 until all.length()).map(all::getJSONObject).filter { !it.optBoolean("draft") && it.getString("tag_name").startsWith(tag) }.mapNotNull { r ->
             val assets = r.getJSONArray("assets")
-            val bin = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.getString("name").endsWith(".bin") } ?: return@mapNotNull null
-            Release(r.getString("tag_name").removePrefix("v"), r.optString("published_at").take(10), r.optString("body").trim(),
+            val bin = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.getString("name").endsWith(type) } ?: return@mapNotNull null
+            Release(r.getString("tag_name").removePrefix(tag), r.optString("published_at").take(10), r.optString("body").trim(),
                 bin.getString("browser_download_url"), bin.getInt("size"),
                 bin.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:"))
         }.sortedWith { a, b -> if (Protocol.isNewer(a.version, b.version)) -1 else if (Protocol.isNewer(b.version, a.version)) 1 else 0 }
     }
-    suspend fun releases(): List<Release> = withContext(Dispatchers.IO) { parse(Http.text("https://api.github.com/repos/$REPO/releases?per_page=30")) }
+    class Releases(val watch: List<Release>, val app: List<Release>)
+    suspend fun releases() = withContext(Dispatchers.IO) {
+        val json = Http.text("https://api.github.com/repos/$REPO/releases?per_page=100")
+        Releases(parse(json), parse(json, "app-", ".apk"))
+    }
 
     /** Liefert null, wenn die Datei ein Programm für diese Uhr sein kann. */
     fun problem(b: ByteArray): String? {
@@ -69,7 +74,7 @@ object Firmware {
     }
     fun cancel() { job?.cancel() }
 
-    fun download(r: Release, progress: (Float) -> Unit): ByteArray {
+    fun download(r: Release, max: Int = MAX, progress: (Float) -> Unit): ByteArray {
         val data = try {
             Http.open(r.url) { c ->
                 val out = java.io.ByteArrayOutputStream(r.size)
@@ -79,7 +84,7 @@ object Firmware {
                         val n = input.read(buffer)
                         if (n < 0) break
                         out.write(buffer, 0, n)
-                        if (out.size() > MAX + 1) break
+                        if (out.size() > max + 1) break
                         progress((out.size().toFloat() / r.size).coerceAtMost(1f))
                     }
                 }
