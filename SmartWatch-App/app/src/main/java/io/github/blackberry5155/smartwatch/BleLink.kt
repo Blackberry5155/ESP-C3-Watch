@@ -29,7 +29,6 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
     private var address: String? = null
     private var mtu = 23
     private var session: Job? = null
-    private var refresh = false                  // nach einem Update hat die Uhr vielleicht andere Dienste
     private val outgoing = Channel<String>(Channel.UNLIMITED)
     private val received = ByteArrayOutputStream()
     @Volatile private var control: ((String) -> Unit)? = null
@@ -67,6 +66,7 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         gatt?.let { it.disconnect(); it.close() }
         gatt = null
         received.reset()
+        control?.invoke("ERR $BROKEN")           // ein laufendes Update muss nicht warten
         if (ready) { ready = false; events.onLost() }
     }
 
@@ -88,11 +88,11 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
     }
 
     private suspend fun setUp(g: BluetoothGatt) {
-        if (refresh) {
-            refresh = false
-            runCatching { BluetoothGatt::class.java.getMethod("refresh").invoke(g) }
-            delay(500)
-        }
+        // Android merkt sich die Dienste der Uhr. Nach einer neuen Firmware (auch per Kabel) stimmen sie nicht mehr,
+        // und Befehle landen am falschen Ort. Darum jedes Mal neu lesen.
+        val forgotten = runCatching { BluetoothGatt::class.java.getMethod("refresh").invoke(g) }.getOrNull() == true
+        if (!forgotten) Log.add("Bluetooth: gemerkte Dienste liessen sich nicht löschen")
+        delay(500)
         run { it.requestMtu(247) }
         if (!run(20_000) { it.discoverServices() }) return retry(g, "Dienste nicht gefunden")
         val uart = g.getService(UART)
@@ -128,15 +128,19 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         val answers = Channel<String>(Channel.UNLIMITED)
         control = { answers.trySend(it) }
         try {
-            if (!listen(ctrl)) error("Die Uhr antwortet nicht.")
+            if (!listen(ctrl)) {
+                Log.add("Update: Anmeldung abgelehnt, noch ein Versuch")
+                delay(1000)
+                if (!listen(ctrl)) error("Die Uhr nimmt das Update nicht an. $RETRY (1)")
+            }
             suspend fun command(text: String) {
-                if (!write(ctrl, text.toByteArray(), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) error("Die Verbindung zur Uhr ist abgebrochen.")
+                if (!write(ctrl, text.toByteArray(), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) error(BROKEN)
             }
             // Die Uhr nimmt erst etwas an, wenn dort bestätigt wurde
             val started = withTimeoutOrNull(120_000) {
                 while (true) {
                     command("BEGIN ${image.size}")
-                    val answer = withTimeoutOrNull(15_000) { answers.receive() } ?: error("Die Uhr antwortet nicht.")
+                    val answer = withTimeoutOrNull(15_000) { answers.receive() } ?: error("Die Uhr antwortet nicht. $RETRY (2)")
                     if (answer == "OK 0") break
                     if ("nicht offen" !in answer) error(answer.removePrefix("ERR "))
                     waiting()
@@ -152,7 +156,7 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
                 val stop = minOf(sent + (4096 + chunk - 1) / chunk * chunk, image.size)
                 while (sent < stop) {
                     val end = minOf(sent + chunk, stop)
-                    if (!write(data, image.copyOfRange(sent, end), BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)) error("Die Verbindung zur Uhr ist abgebrochen.")
+                    if (!write(data, image.copyOfRange(sent, end), BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)) error(BROKEN)
                     sent = end
                 }
                 val answer = withTimeoutOrNull(20_000) { answers.receive() } ?: error("Die Uhr antwortet nicht mehr.")
@@ -162,7 +166,6 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
             command("END")
             val answer = withTimeoutOrNull(30_000) { answers.receive() } ?: error("Die Uhr hat das Ende nicht bestätigt.")
             if (answer != "DONE") error(answer.removePrefix("ERR "))
-            refresh = true
         } finally {
             control = null
             fast(false)
@@ -206,6 +209,8 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
     }
 
     companion object {
+        private const val BROKEN = "Die Verbindung zur Uhr ist abgebrochen."
+        private const val RETRY = "Schalte Bluetooth am Handy aus und wieder ein und versuche es noch einmal."
         val UART: UUID = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e")
         private val RX = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e")
         private val TX = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
