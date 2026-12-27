@@ -12,6 +12,7 @@ static const char *UUID_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *UUID_RX      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *UUID_TX      = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
+static BLEServer *server = nullptr;
 static BLECharacteristic *tx = nullptr;
 static StreamBufferHandle_t rxStream;
 static SemaphoreHandle_t txLock;
@@ -53,7 +54,7 @@ void bleBegin()
     snprintf(name, sizeof(name), "Bangle.js %04x", (unsigned)(ESP.getEfuseMac() >> 32) & 0xFFFF);
     BLEDevice::init(name);
     BLEDevice::setMTU(247);
-    BLEServer *server = BLEDevice::createServer();
+    server = BLEDevice::createServer();
     server->setCallbacks(new ServerEvents());
     BLEService *service = server->createService(UUID_SERVICE);
     tx = service->createCharacteristic(UUID_TX, BLECharacteristic::PROPERTY_NOTIFY);
@@ -72,7 +73,14 @@ void bleBegin()
     BLEDevice::startAdvertising();
 }
 
-void blePoll()
+void bleStop()
+{
+    BLEDevice::stopAdvertising();
+    if (connected) server->disconnect(server->getConnId());
+    for (int i = 0; connected && i < 100; i++) delay(10);     // das Handy soll die Trennung sofort merken
+}
+
+void blePoll(void (*handler)(const std::string &))
 {
     static std::string line;
     char buf[128];
@@ -80,7 +88,8 @@ void blePoll()
     while ((n = xStreamBufferReceive(rxStream, buf, sizeof(buf), 0)) > 0) {
         for (size_t i = 0; i < n; i++) {
             if (buf[i] == '\n') {
-                if (!uiTest && lvgl_port_lock(-1)) { gbHandleLine(line); lvgl_port_unlock(); }
+                if (handler) handler(line);
+                else if (!uiTest && lvgl_port_lock(-1)) { gbHandleLine(line); lvgl_port_unlock(); }
                 line.clear();
             } else if (line.size() < 6000) {
                 line += buf[i];

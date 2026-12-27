@@ -17,6 +17,14 @@ Arduino IDE: **ESP32S3 Dev Module**, PSRAM **OPI PSRAM**, Flash Size **16MB**, P
 - Oben rechts steht der Akku (auf dem Zifferblatt links im Ring), links davon ein blauer Punkt, solange etwas ungelesen ist.
 
 Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen, Nachrichten und Anrufe schalten es nicht ein.
+
+### Tiefschlaf
+- **Einschlafen:** BOOT 3 Sekunden halten und loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
+- Im Tiefschlaf ist alles aus: keine Anrufe, kein Timer, keine Schritte. Der bisherige Chatverlauf geht verloren, die Kontakte bleiben.
+- Alle 30 Minuten verbindet sich die Uhr für höchstens 1½ Minuten mit dem Handy und vibriert, wenn es neue Mitteilungen gibt. Diese stehen nach dem Aufwecken unter Nachrichten.
+- Dafür in Gadgetbridge unter Einstellungen > Benachrichtigungen **Cache außerhalb der Reichweite** und beim Gerät **Automatische Wiederverbindung mit dem Gerät** einschalten. Gadgetbridge hebt höchstens die 10 neuesten Mitteilungen auf.
+
+Fällt der Akku unter 20 %, vibriert die Uhr einmalig viermal, nach dem Laden beim nächsten Mal wieder (im Tiefschlaf bei der Kontrolle).
 Bei Nachrichten, Anrufen, Timer, Navigationsanweisungen, Tagesziel und Handysuche vibriert die Uhr (abschaltbar unter **Einstellungen → Vibration**). Dafür muss ein Vibrationsmotor an den Lötpunkten P1/P2 angeschlossen sein.
 Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
 

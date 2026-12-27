@@ -16,7 +16,7 @@ using namespace esp_panel::board;
 SET_LOOP_TASK_STACK_SIZE(12 * 1024);
 
 State state;
-volatile bool displayOff = false;
+volatile bool displayOff = false, sleepWanted = false;
 static Board *board = nullptr;
 static i2c_master_dev_handle_t pmu = nullptr;     // AXP2101 am selben I2C-Bus wie der Touch
 
@@ -69,9 +69,29 @@ void pmuRailOn(int aldo)
 
 static void batteryTimer(lv_timer_t *)
 {
+    RTC_DATA_ATTR static bool warned = false;     // gilt auch über den Tiefschlaf hinweg
     uint8_t v;
-    if (pmuRead(0xA4, v) && v <= 100) state.battery = v;
     if (pmuRead(0x01, v)) state.charging = ((v >> 5) & 0x03) == 1;
+    if (!pmuRead(0xA4, v) || v > 100) return;
+    state.battery = v;
+    if (state.charging || v >= 23) warned = false;            // etwas Abstand, damit es an der Grenze nicht wiederholt
+    else if (v < 20 && !warned) warned = vibrate(VIB_BATTERY);
+}
+
+void batteryBeginAlone()
+{
+    i2c_master_bus_config_t cfg = {};
+    cfg.i2c_port = 0;
+    cfg.sda_io_num = GPIO_NUM_15;
+    cfg.scl_io_num = GPIO_NUM_14;
+    cfg.clk_source = I2C_CLK_SRC_DEFAULT;
+    cfg.glitch_ignore_cnt = 7;
+    cfg.flags.enable_internal_pullup = true;
+    i2c_master_bus_handle_t bus;
+    if (i2c_new_master_bus(&cfg, &bus) != ESP_OK) return;
+    pmuBegin();
+    pmuRailOn(3);
+    batteryTimer(nullptr);
 }
 
 void setup()
@@ -80,6 +100,7 @@ void setup()
     heap_caps_malloc_extmem_enable(512);          // internen Speicher fuer Funk und SD freihalten
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);   // Schweiz
     tzset();
+    sleepResume();
 
     board = new Board();
     if (!board->init() || !board->begin()) { Serial.println("Board-Start fehlgeschlagen"); board = nullptr; return; }
@@ -92,10 +113,11 @@ void setup()
     lvgl_port_lock(-1);
     pmuBegin();
     lv_timer_create(batteryTimer, 10000, nullptr);
-    batteryTimer(nullptr);
     vibrateBegin();
+    batteryTimer(nullptr);
     if (stepsBegin()) lv_timer_create([](lv_timer_t *) { stepsPoll(); }, 3000, nullptr);
     uiBegin(screenPower, brightness);
+    sleepShowMissed();
     lvgl_port_unlock();
 
     bleBegin();
@@ -109,6 +131,7 @@ void loop()
         netPoll();
         otaPoll();
         diagPoll();
+        if (sleepWanted) sleepNow(screenPower);
     }
     delay(displayOff && !filesActive() ? 50 : 5);
 }

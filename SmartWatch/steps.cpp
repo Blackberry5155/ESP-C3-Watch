@@ -114,6 +114,15 @@ void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
     if (dirty && millis() - savedAt > 300000) { save(); savedAt = millis(); dirty = false; }
 }
 
+void stepsSleep()
+{
+    if (!imu) return;
+    stepsPoll();
+    save();
+    wr(0x08, 0x00);                               // Messung aus
+    wr(0x02, 0x41);                               // Sensor in Ruhe; stepsBegin() startet ihn neu
+}
+
 void stepsDiag()
 {
     if (!imu) { Serial.println("Schritte: kein Sensor"); return; }

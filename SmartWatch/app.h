@@ -50,13 +50,17 @@ bool settingsSave();
 
 // Bluetooth (ble_link.cpp)
 void bleBegin();
-void blePoll();                               // aus loop(): Zeilen empfangen und senden
+void blePoll(void (*line)(const std::string &) = nullptr);   // Zeilen empfangen und senden; ohne line an gbHandleLine
+void bleStop();                               // vor dem Tiefschlaf sauber trennen
 bool bleConnected();
 extern bool uiTest;                           // Testbetrieb (diag.cpp): nichts mit dem Handy austauschen
 void bleSend(const String &json);             // eine Zeile an Gadgetbridge
 
 // Protokoll (gadgetbridge.cpp)
 void gbHandleLine(const std::string &line);
+void gbSetTime(const std::string &line);
+bool gbIsMessage(const std::string &line);
+extern time_t chatTime;                       // Uhrzeit für neue Chatzeilen; 0 = jetzt
 String jsonQuote(const String &s);
 void chatAppend(Chat &c, const String &text, bool mine);
 int  chatWays(Chat &c);                       // so viele Nachrichten lassen sich noch direkt verschicken
@@ -95,15 +99,24 @@ static const int STEP_GOAL = 10000;            // Tagesziel
 bool stepsBegin();
 void stepsPoll();
 void stepsDiag();
+void stepsSleep();                            // speichern und Sensor abschalten
 void uiGoalReached();
 
 // Stromregler AXP2101 (SmartWatch.ino): Ausgang ALDO1 bis ALDO4 einschalten, falls er aus ist
 void pmuRailOn(int aldo);
+void batteryBeginAlone();                     // Akku einmal prüfen, ohne dass Display und Touch laufen
+
+// Tiefschlaf (sleep.cpp)
+static const uint32_t BOOT_HOLD_MS = 3000;
+void sleepResume();                           // ganz am Anfang von setup(): kehrt nur zurück, wenn die Uhr starten soll
+void sleepNow(void (*screenPower)(bool on));  // kehrt nicht zurück
+void sleepShowMissed();                       // im Schlaf gefundene Mitteilungen anzeigen
+extern volatile bool sleepWanted;             // von ui.cpp gesetzt, von loop() ausgeführt
 
 // Vibration (vibrate.cpp)
-enum Vibration { VIB_STOP, VIB_SHORT, VIB_MESSAGE, VIB_ALARM, VIB_CALL };
+enum Vibration { VIB_STOP, VIB_SHORT, VIB_MESSAGE, VIB_ALARM, VIB_CALL, VIB_BATTERY };
 void vibrateBegin();
-void vibrate(Vibration v);                    // kehrt sofort zurück
+bool vibrate(Vibration v);                    // kehrt sofort zurück; false = vibriert nicht
 
 // Mikrofon (audio.cpp)
 static const int MIC_RATE = 16000;

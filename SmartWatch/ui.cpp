@@ -1125,12 +1125,15 @@ static void updateTopBar()                        // aus tick(): Akku und blauer
 }
 
 // ---------- Takt: Anzeige, Timer, Display aus ----------
-static volatile bool bootPressed = false;
+static volatile bool bootPressed = false, bootLong = false;
 static void pollBoot(void *)                      // alle 20 ms, unabhängig von LVGL: auch kurzes Drücken zählt
 {
-    static uint8_t history = 0xFF;                // 1 = losgelassen
+    static uint8_t history = 0;                   // 1 = losgelassen; beim Aufwecken ist die Taste noch gedrückt
+    static uint16_t held = 0;                     // 0 = kein gültiger Druck
     history = history << 1 | digitalRead(0);
-    if ((history & 0x0F) == 0x0C) bootPressed = true;   // zweimal los, dann zweimal gedrückt
+    if ((history & 0x0F) == 0x0C) { bootPressed = true; held = 1; }   // zweimal los, dann zweimal gedrückt
+    else if (history & 1) held = 0;
+    else if (held && held++ == BOOT_HOLD_MS / 20) bootLong = true;
 }
 void uiBootButton() { bootPressed = true; }
 
@@ -1148,8 +1151,11 @@ static void tick(lv_timer_t *)
             if (otaPercent() >= 0) lv_label_set_text_fmt(otaLabel, "Empfange... %d %%", otaPercent());
         }
     }
-    bool toggle = bootPressed;
-    bootPressed = false;
+    static uint32_t sleepAt = 0;                            // Tiefschlaf angekündigt
+    bool toggle = bootPressed, announce = bootLong && !sleepAt && otaPercent() < 0;
+    bootPressed = bootLong = false;
+    if (sleepAt) { toggle = false; uiWake(); }
+    if (announce) { sleepAt = millis() | 1; toggle = !screenOn; uiWake(); }
     if (screenOn && (toggle || lv_disp_get_inactive_time(nullptr) > (uint32_t)timeout * 1000)) {
         if (aiPhase() == AI_RECORDING) aiCancel();                    // nicht im Dunkeln weiter aufnehmen
         screenOn = false;
@@ -1162,6 +1168,12 @@ static void tick(lv_timer_t *)
         setScreen(true);
         lv_obj_invalidate(lv_scr_act());
     }
+    if (announce) {
+        vibrate(VIB_SHORT);
+        wrapped(openOverlay("Tiefschlaf"), "Zum Aufwecken BOOT 3 Sekunden lang drücken.\n\nAlle 30 Minuten schaut die Uhr kurz nach neuen Nachrichten.");
+        overlayLocked = true;
+    }
+    if (sleepAt && millis() - sleepAt > 2500 && digitalRead(0)) sleepWanted = true;    // erst nach dem Loslassen
     if (!screenOn && !filesActive() && aiPhase() == AI_IDLE) netEnable(false);   // laufende Anfrage noch beenden
     if (screenOn && time(nullptr) != lastSecond) {
         lastSecond = time(nullptr);

@@ -119,9 +119,10 @@ static int chatApp(const String &src)
     if (src == "Signal") return APP_SIGNAL;
     return APP_NONE;
 }
+time_t chatTime = 0;
 void chatAppend(Chat &c, const String &text, bool mine)
 {
-    c.lines.push_back({ text, mine, time(nullptr) });
+    c.lines.push_back({ text, mine, chatTime ? chatTime : time(nullptr) });
     if (c.lines.size() > 30) c.lines.erase(c.lines.begin());
 }
 // Gadgetbridge merkt sich die Antwortwege der letzten 16 Mitteilungen und dabei höchstens 32 Aktionen (alle Apps
@@ -182,13 +183,26 @@ static bool chatReceive(int app, uint32_t id, String name, String text, bool can
     return !repeated;
 }
 
-void gbHandleLine(const std::string &line)
+void gbSetTime(const std::string &line)
 {
     size_t t = line.find("setTime(");
     if (t != std::string::npos) {
         struct timeval tv = { (time_t)strtoul(line.c_str() + t + 8, nullptr, 10), 0 };
         if (tv.tv_sec > 1700000000) settimeofday(&tv, nullptr);
     }
+}
+static bool isMaps(Fields &f) { return f["src"] == "Maps" || f["src"] == "Google Maps"; }
+bool gbIsMessage(const std::string &line)
+{
+    size_t g = line.find("GB(");
+    if (g == std::string::npos) return false;
+    Fields f = parseObject(line, g + 3);
+    return f["t"] == "notify" && !isMaps(f);
+}
+
+void gbHandleLine(const std::string &line)
+{
+    gbSetTime(line);
     size_t g = line.find("GB(");
     if (g == std::string::npos) return;
     Fields f = parseObject(line, g + 3);
@@ -200,7 +214,7 @@ void gbHandleLine(const std::string &line)
 
     if (type == "notify") {
         countActions(f["reply"] == "true");
-        if (f["src"] == "Maps" || f["src"] == "Google Maps") {
+        if (isMaps(f)) {
             state.navText = f["title"]; state.navDistance = f["body"];
             state.navEta = ""; state.navAction = "";
             uiNavChanged();

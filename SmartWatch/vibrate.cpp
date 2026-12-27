@@ -1,4 +1,5 @@
 // Vibrationsmotor an GPIO18 (Speisung ALDO3 vom AXP2101). Läuft in einem eigenen Task, damit nichts wartet.
+#include <driver/gpio.h>
 #include "app.h"
 
 static const int MOTOR = 18;
@@ -6,12 +7,13 @@ static TaskHandle_t task = nullptr;
 static volatile Vibration active = VIB_STOP;
 
 // Millisekunden an, aus, an, aus ...; 0 beendet das Muster
-static const uint16_t SHAPES[][7] = {
+static const uint16_t SHAPES[][8] = {
     { 0 },                                        // VIB_STOP
     { 120, 0 },                                   // VIB_SHORT
     { 200, 150, 200, 0 },                         // VIB_MESSAGE
     { 500, 250, 500, 250, 500, 0 },               // VIB_ALARM
     { 700, 500, 0 },                              // VIB_CALL, wird wiederholt
+    { 300, 200, 300, 200, 300, 200, 300, 0 },     // VIB_BATTERY: viermal
 };
 
 static void vibrateTask(void *)
@@ -37,15 +39,19 @@ static void vibrateTask(void *)
 
 void vibrateBegin()
 {
+    pmuRailOn(3);
+    if (task) return;
     pinMode(MOTOR, OUTPUT);
     digitalWrite(MOTOR, LOW);
-    pmuRailOn(3);
+    gpio_hold_dis((gpio_num_t)MOTOR);             // war im Tiefschlaf festgehalten
     xTaskCreate(vibrateTask, "motor", 2560, nullptr, 2, &task);
 }
 
-void vibrate(Vibration v)
+bool vibrate(Vibration v)
 {
-    if (!task || (v != VIB_STOP && !settings.vibration)) return;
-    if (active == VIB_CALL && (v == VIB_SHORT || v == VIB_MESSAGE)) return;   // Anruf geht vor
+    if (!task || (v != VIB_STOP && !settings.vibration)) return false;
+    if (active == VIB_CALL && (v == VIB_SHORT || v == VIB_MESSAGE || v == VIB_BATTERY)) return false;   // Anruf geht vor
+    if (active == VIB_BATTERY && (v == VIB_SHORT || v == VIB_MESSAGE)) return false;                    // zu Ende zählen lassen
     xTaskNotify(task, v, eSetValueWithOverwrite);
+    return true;
 }
