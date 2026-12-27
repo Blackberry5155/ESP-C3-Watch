@@ -12,7 +12,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.3.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.4.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand

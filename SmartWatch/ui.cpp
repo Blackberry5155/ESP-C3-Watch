@@ -52,7 +52,13 @@ static void setLine(lv_obj_t *l, lv_point_t *store, const lv_point_t *abs, int n
     for (int i = 1; i < n; i++) { x = LV_MIN(x, abs[i].x); y = LV_MIN(y, abs[i].y); }
     int pad = lv_obj_get_style_line_width(l, 0) / 2 + 1;
     x -= pad; y -= pad;
-    for (int i = 0; i < n; i++) store[i] = { (lv_coord_t)(abs[i].x - x), (lv_coord_t)(abs[i].y - y) };
+    bool same = lv_obj_get_style_x(l, 0) == x && lv_obj_get_style_y(l, 0) == y && ((lv_line_t *)l)->point_num == n;
+    for (int i = 0; i < n; i++) {
+        lv_point_t p = { (lv_coord_t)(abs[i].x - x), (lv_coord_t)(abs[i].y - y) };
+        same = same && store[i].x == p.x && store[i].y == p.y;
+        store[i] = p;
+    }
+    if (same) return;                             // Stunden- und Minutenzeiger stehen meistens still
     lv_obj_set_pos(l, x, y);
     lv_line_set_points(l, store, n);
 }
@@ -883,6 +889,37 @@ static lv_obj_t *line(lv_obj_t *parent, lv_point_t *pts, int width, uint32_t col
     if (pts) { lv_point_t a[2] = { pts[0], pts[1] }; setLine(l, pts, a, 2); }
     return l;
 }
+// Was sich auf dem Zifferblatt nie ändert, zeichnet die Uhr nur einmal, in ein Bild. Danach muss sie es nur noch kopieren
+static std::vector<lv_obj_t *> dial;
+static lv_img_dsc_t *dialImage = nullptr;
+static lv_obj_t *fixed(lv_obj_t *o) { dial.push_back(o); return o; }
+static bool isFixed(lv_obj_t *o) { return std::find(dial.begin(), dial.end(), o) != dial.end(); }
+static void hideMoving(lv_obj_t *parent, bool hide)
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(parent); i++) {
+        lv_obj_t *o = lv_obj_get_child(parent, i);
+        if (isFixed(o)) hideMoving(o, hide);
+        else if (hide) lv_obj_set_style_opa(o, LV_OPA_TRANSP, 0);
+        else lv_obj_remove_local_style_prop(o, LV_STYLE_OPA, 0);
+    }
+}
+static void bakeDial(lv_obj_t *t)
+{
+    lv_obj_update_layout(t);
+    hideMoving(t, true);
+    dialImage = lv_snapshot_take(t, LV_IMG_CF_TRUE_COLOR);
+    hideMoving(t, false);
+    if (dialImage) {
+        for (size_t i = dial.size(); i--;) {                          // Kinder kommen nach ihren Eltern
+            if (!lv_obj_get_child_cnt(dial[i])) { lv_obj_del(dial[i]); continue; }
+            lv_obj_set_style_bg_opa(dial[i], LV_OPA_TRANSP, 0);       // hält noch eine Beschriftung
+            lv_obj_set_style_border_opa(dial[i], LV_OPA_TRANSP, 0);
+        }
+        lv_obj_t *picture = lv_img_create(t);
+        lv_img_set_src(picture, dialImage);
+        lv_obj_move_background(picture);
+    }
+}
 static lv_point_t polar(float turn, int radius)
 {
     float a = turn * 2 * PI;
@@ -945,7 +982,7 @@ static void buildTicks(lv_obj_t *t, bool minutes, int inner, int width)
         if (minutes ? i % 30 == 0 : !hour) continue;                   // mit Minuten stehen dort 12 und 6
         ticks[i][0] = polar(i / 60.0f, hour ? inner : 172);
         ticks[i][1] = polar(i / 60.0f, 178);
-        line(t, ticks[i], hour ? width : 2, hour ? 0xF0F0F0 : 0x8A8A90);
+        fixed(line(t, ticks[i], hour ? width : 2, hour ? 0xF0F0F0 : 0x8A8A90));
     }
 }
 
@@ -955,7 +992,7 @@ static void buildSport(lv_obj_t *t, bool picture)
     const uint32_t rings = settings.rings, text = settings.text, inside = darker(text, 17);
     const lv_opa_t glass = picture ? LV_OPA_60 : LV_OPA_COVER;
     auto window = [&](int w, int h, int radius, uint32_t bg, uint32_t border, int width, int dx, int dy) {
-        lv_obj_t *o = box(t, w, h, radius, bg, border, width);
+        lv_obj_t *o = fixed(box(t, w, h, radius, bg, border, width));
         lv_obj_set_style_bg_opa(o, glass, 0);
         place(o, dx, dy);
         return o;
@@ -972,8 +1009,8 @@ static void buildSport(lv_obj_t *t, bool picture)
     if (picture) lv_obj_set_style_bg_opa(shape, LV_OPA_TRANSP, 0);
     if (settings.steps) place(stepsArc = arc(t, 388, 7, 200), 0, 0);   // Ring um das Zifferblatt: Tagesziel Schritte
     buildTicks(t, true, 160, 7);
-    place(label(t, "12", &font_de_28), 0, -158);
-    place(label(t, "6", &font_de_28), 0, 158);
+    place(fixed(label(t, "12", &font_de_28)), 0, -158);
+    place(fixed(label(t, "6", &font_de_28)), 0, 158);
 
     if (settings.date) {
         lblDate = label(window(170, 46, 12, inside, 0x3A3A40, 2, 0, -98), "", &font_de_28, text);
@@ -990,7 +1027,7 @@ static void buildSport(lv_obj_t *t, bool picture)
         lv_obj_t *gauge = window(88, 88, LV_RADIUS_CIRCLE, inside, rings, 4, 104, 0);
         lblCount = label(gauge, "", &font_de_28, text);
         place(lblCount, 0, -8);
-        place(label(gauge, LV_SYMBOL_ENVELOPE, &font_de_20, 0xAAAAAA), 0, 22);
+        place(fixed(label(gauge, LV_SYMBOL_ENVELOPE, &font_de_20, 0xAAAAAA)), 0, 22);
     }
     if (settings.digital) {
         lv_obj_t *win = window(250, 70, 14, inside, 0x3A3A40, 2, 0, 90);
@@ -1060,10 +1097,14 @@ static void buildClock(lv_obj_t *t)
     stepsBar = lblStatus = lblTime = lblSec = lblDate = lblWeather = batteryArc = lblBattery = lblCount = lblSteps = stepsArc = nullptr;
     for (lv_obj_t *&h : hands) h = nullptr;
     const lv_img_dsc_t *picture = backgroundImage();
-    if (picture) lv_img_set_src(lv_img_create(t), picture);
+    lv_snapshot_free(dialImage);
+    dialImage = nullptr;
+    if (picture) lv_img_set_src(fixed(lv_img_create(t)), picture);
     if (settings.face == FACE_DIGITAL) buildDigital(t);
     else if (settings.face == FACE_SIMPLE) buildSimple(t);
     else buildSport(t, picture);
+    if (settings.face == FACE_SPORT) bakeDial(t);          // die anderen haben kaum etwas Festes, dort wäre das Kopieren nicht schneller
+    dial.clear();
 }
 static void updateClock()
 {
@@ -1123,16 +1164,17 @@ static void updateSpeed()
     bool fresh = state.gpsAt && millis() - state.gpsAt < 5000;
     if (fresh) {
         speedMax = max(speedMax, state.speed);
-        lv_label_set_text_fmt(speedValue, "%d", (int)lroundf(state.speed * factor));
+        setText(speedValue, String((int)lroundf(state.speed * factor)).c_str());
     } else {
-        lv_label_set_text(speedValue, "0");
+        setText(speedValue, "0");
     }
-    lv_obj_set_style_text_opa(speedValue, fresh ? LV_OPA_COVER : LV_OPA_30, 0);
-    lv_label_set_text(speedUnit, settings.mph ? "mph" : "km/h");
+    lv_opa_t opa = fresh ? LV_OPA_COVER : LV_OPA_30;
+    if (lv_obj_get_style_text_opa(speedValue, 0) != opa) lv_obj_set_style_text_opa(speedValue, opa, 0);
+    setText(speedUnit, settings.mph ? "mph" : "km/h");
     String info = "Max. " + String((int)lroundf(speedMax * factor));
     if (fresh) info += "\nHöhe " + String((int)state.altitude) + " m";
     else info += bleConnected() ? "\nWarte auf GPS vom Handy..." : "\nKein Handy verbunden";
-    lv_label_set_text(speedInfo, info.c_str());
+    setText(speedInfo, info.c_str());
 }
 
 // ---------- Einstellungen ----------
@@ -1153,7 +1195,7 @@ static void sleepMode(bool sleep)
         lv_indev_wait_release(touch);                                 // aufliegender Finger löst nichts aus
         lv_timer_resume(touch->driver->read_timer);
     }
-    lv_timer_set_period(tickTimer, sleep ? 200 : 100);
+    lv_timer_set_period(tickTimer, sleep ? 50 : 100);             // dunkel: BOOT soll sofort wirken; meistens schläft die Uhr ohnehin
     if (sleep) {
         setCpuFrequencyMhz(80);                                       // WLAN schaltet tick() aus
     } else {

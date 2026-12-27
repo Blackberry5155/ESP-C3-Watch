@@ -5,6 +5,8 @@ import android.bluetooth.*
 import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.SystemClock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -13,7 +15,10 @@ import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
 import java.util.UUID
 
-/** Bluetooth-Verbindung zur Uhr. Verbindet sich nach jeder Trennung von selbst wieder. */
+/**
+ * Bluetooth-Verbindung zur Uhr. Verbindet sich nach jeder Trennung von selbst wieder.
+ * onReady, onLine und onLost kommen alle vom selben Thread und darum immer in der richtigen Reihenfolge.
+ */
 @SuppressLint("MissingPermission")               // Hub startet die Verbindung erst mit der Berechtigung
 class BleLink(private val context: Context, private val scope: CoroutineScope, private val keys: WatchKeys, private val events: Events) {
     interface Events {
@@ -35,6 +40,11 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
     private val received = ByteArrayOutputStream()
     @Volatile private var control: ((String) -> Unit)? = null
     @Volatile var ready = false; private set
+    @Volatile private var greeting: CompletableDeferred<Unit>? = null      // die Uhr hat sich gemeldet
+    private var direct = false                   // sucht gerade mit voller Kraft statt nebenbei
+    private var urgentUntil = 0L
+    /** Schläft das Handy mitten im Verbinden ein, bleibt die Uhr verbunden, und die App weiss nichts davon. */
+    private val power = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SmartWatch:verbinden").apply { setReferenceCounted(false) }
     @Volatile private var answer: ByteArray? = null
     // Kopplung
     @Volatile private var mayPair = false        // der Nutzer hat gerade auf Koppeln getippt
@@ -72,10 +82,21 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         val bonded = context.getSystemService(BluetoothManager::class.java).adapter?.getRemoteDevice(address)?.bondState == BluetoothDevice.BOND_BONDED
         if (bonded && tries > 0) handler.postDelayed({ if (this.address == address) whenForgotten(address, tries - 1, then) }, 200) else then()
     }
-    /** Es eilt (Anruf): sofort suchen statt nebenbei. */
-    fun hurry() = handler.post { if (address != null && session == null && !waiting) { close(); open(false) } }
+    /** Es eilt (Anruf, App geöffnet): sofort suchen statt nebenbei. */
+    fun hurry() = handler.post {
+        if (address == null || ready || waiting || mayPair) return@post       // mayPair: die alte Kopplung wird noch gelöscht
+        urgentUntil = SystemClock.elapsedRealtime() + 10_000        // legt sie sich gerade erst schlafen, gilt es für den nächsten Versuch
+        if (session == null && !(direct && gatt != null)) { close(); open(false) }
+    }
     /** Die Uhr legt sich schlafen und trennt gleich. Was jetzt kommt, wartet bis zum nächsten Mal. */
-    fun rest() { if (ready) { ready = false; events.onLost() } }
+    private fun rest(g: BluetoothGatt) {
+        events.onLost()
+        stayAwake(5_000)
+        // Bleibt die Trennung aus, wäre die Uhr beim Aufwachen nicht zu sehen
+        handler.postDelayed({ if (g === gatt) { Log.add("Bluetooth: Trennung fehlt"); close(); again(300) } }, 2000)
+    }
+    private fun lost() { if (ready) { ready = false; events.onLost() } }
+    private fun stayAwake(ms: Long) { runCatching { power.acquire(ms) } }
     fun disconnect() = handler.post { address = null; close() }
 
     fun send(line: String) { sendNow(line) }
@@ -90,7 +111,9 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         val a = address ?: return
         if (!adapter.isEnabled) return            // geht weiter, sobald Bluetooth eingeschaltet wird
         Log.add("Bluetooth: verbinde${if (automatic) " im Hintergrund" else ""}")
+        direct = !automatic
         gatt = adapter.getRemoteDevice(a).connectGatt(context, automatic, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, handler)
+        if (gatt == null) again(10_000)
     }
     private fun close() {
         session?.cancel()
@@ -102,10 +125,10 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         control?.invoke("ERR $BROKEN")           // ein laufendes Update muss nicht warten
         if (pairing) { pairing = false; waiting = true; events.onTrust(Trust.FAILED) }
         if (checking) { checking = false; if (++failures >= 3) events.onTrust(Trust.LOST) }
-        if (ready) { ready = false; events.onLost() }
+        lost()
     }
     private fun again(delay: Long) {
-        if (!waiting) handler.postDelayed({ if (gatt == null && !waiting) open(true) }, if (failures >= 3) 30_000 else delay)
+        if (!waiting) handler.postDelayed({ if (gatt == null && !waiting) open(SystemClock.elapsedRealtime() > urgentUntil) }, if (failures >= 3) 30_000 else delay)
     }
 
     private suspend fun run(timeout: Long = 10_000, start: (BluetoothGatt) -> Boolean): Boolean = operation.withLock {
@@ -118,11 +141,11 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
     private suspend fun write(c: BluetoothGattCharacteristic, data: ByteArray, type: Int) = run {
         it.writeCharacteristic(c, data, type) == BluetoothStatusCodes.SUCCESS
     }
-    private suspend fun listen(c: BluetoothGattCharacteristic): Boolean {
+    private suspend fun listen(c: BluetoothGattCharacteristic, on: Boolean = true): Boolean {
         val g = gatt ?: return false
         g.setCharacteristicNotification(c, true)
         val d = c.getDescriptor(CONFIG) ?: return false
-        return run { it.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS }
+        return run { it.writeDescriptor(d, if (on) BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS }
     }
 
     private suspend fun ask(lock: BluetoothGattCharacteristic, question: ByteArray): ByteArray? {
@@ -201,7 +224,8 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         // und Befehle landen am falschen Ort. Darum jedes Mal neu lesen.
         val forgotten = runCatching { BluetoothGatt::class.java.getMethod("refresh").invoke(g) }.getOrNull() == true
         if (!forgotten) Log.add("Bluetooth: gemerkte Dienste liessen sich nicht löschen")
-        delay(500)
+        fast(true)                               // Dienste lesen braucht viele kleine Pakete
+        delay(150)
         run { it.requestMtu(247) }
         if (!run(20_000) { it.discoverServices() }) return retry(g, "Dienste nicht gefunden")
         val uart = g.getService(UART)
@@ -211,15 +235,39 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         if (!trusted(g, g.device.address)) return                // vorher geht nichts hinaus
         uart.getCharacteristic(VOICE)?.let { listen(it) }        // fehlt bei alter Firmware
         while (outgoing.tryReceive().isSuccess) Unit             // Reste der letzten Verbindung
-        ready = true
+        val greeted = CompletableDeferred<Unit>()
+        greeting = greeted
+        // Zuerst melden, dann zuhören: Sonst kämen die ersten Zeilen der Uhr vor der Verbindung an
+        val opened = CompletableDeferred<Boolean>()
+        handler.post { if (g === gatt) { ready = true; events.onReady(); opened.complete(true) } else opened.complete(false) }
+        if (!opened.await()) return
         if (!listen(tx)) return retry(g, "Uhr antwortet nicht")      // danach begrüsst uns die Uhr
-        events.onReady()
+        scope.launch(currentCoroutineContext()[Job]!!) { insist(g, tx, greeted) }
         for (first in outgoing) {
             val text = StringBuilder(first)
             while (text.length < 2000) text.append(outgoing.tryReceive().getOrNull() ?: break)
-            for (part in text.toString().toByteArray(Charsets.US_ASCII).asList().chunked(mtu - 3))
-                if (!write(rx, part.toByteArray(), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) return retry(g, "Schreiben fehlgeschlagen")
+            val bytes = text.toString().toByteArray(Charsets.US_ASCII)
+            val size = mtu - 3
+            for ((i, start) in (bytes.indices step size).withIndex()) {
+                val end = minOf(start + size, bytes.size)
+                // Jedes vierte Paket und das letzte bestätigt die Uhr, das bremst, wenn sie nicht nachkommt
+                val type = if (i % 4 == 3 || end == bytes.size) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                if (!write(rx, bytes.copyOfRange(start, end), type)) return retry(g, "Schreiben fehlgeschlagen")
+            }
         }
+    }
+    /**
+     * Ohne Begrüssung weiss die App nicht, ob die Uhr wach ist. Sie bleibt aus, wenn die Uhr von einer kurzen Unterbrechung
+     * nichts gemerkt hat: Dann sind wir für sie immer noch angemeldet. Also ab- und wieder anmelden, sonst neu verbinden.
+     */
+    private suspend fun insist(g: BluetoothGatt, tx: BluetoothGattCharacteristic, greeted: CompletableDeferred<Unit>) {
+        if (withTimeoutOrNull(3000) { greeted.await() } == null) {
+            Log.add("Bluetooth: Begrüssung fehlt")
+            listen(tx, false)
+            if (!listen(tx) || withTimeoutOrNull(8000) { greeted.await() } == null) return retry(g, "Uhr begrüsst nicht")
+        }
+        delay(5000)                              // den ersten Abgleich noch rasch erledigen
+        if (control == null) fast(false)
     }
     private fun retry(g: BluetoothGatt, why: String) {
         handler.post {
@@ -304,13 +352,15 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
             if (g !== gatt) return
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 Log.add("Bluetooth: verbunden")
+                stayAwake(20_000)                // bis die Uhr begrüsst hat
                 mtu = 23
                 checking = keys[g.device.address] != null      // passt der Schlüssel nicht mehr, trennt Android oft vor der Prüfung
                 session = scope.launch { setUp(g) }
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 Log.add("Bluetooth: getrennt ($status)")
+                stayAwake(5_000)
                 close()
-                again(1000)
+                again(300)
             }
         }
         override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) {
@@ -335,13 +385,23 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
                     if (b != '\n'.code.toByte()) { if (received.size() < 20_000) received.write(b.toInt()); continue }
                     val line = received.toString("UTF-8").trim()
                     received.reset()
-                    if (line.isNotEmpty()) events.onLine(line)
+                    if (line.isNotEmpty()) take(g, line)
                 }
             }
         }
     }
 
+    private fun take(g: BluetoothGatt, line: String) {
+        if (!ready) return                       // sie hat sich schon abgemeldet
+        val type = TYPE.find(line)?.groupValues?.get(1)
+        if (type == "nap") ready = false         // ab jetzt geht nichts mehr hinaus
+        events.onLine(line)
+        if (type == "ver") { greeting?.complete(Unit); stayAwake(5_000) }
+        if (type == "nap") rest(g)
+    }
+
     companion object {
+        private val TYPE = Regex("^\\{\"t\":\"(\\w+)\"")
         private const val BROKEN = "Die Verbindung zur Uhr ist abgebrochen."
         private const val RETRY = "Schalte Bluetooth am Handy aus und wieder ein und versuche es noch einmal."
         val UART: UUID = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e")
