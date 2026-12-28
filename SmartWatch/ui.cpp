@@ -288,6 +288,7 @@ void uiRebuildTool()                              // Stelle in der Liste behalte
     lv_obj_update_layout(t);
     lv_obj_scroll_to_y(t, y, LV_ANIM_OFF);
 }
+bool uiBrowserVisible() { return screenOn && toolVisible() && tool == &BROWSER_TOOL; }
 void uiOpenApps() { showPage(T_APPS, TO_RIGHT); }
 // Nach unten: Zifferblatt. Vom Zifferblatt zur Seite: Apps. In einer App nach rechts: zurück
 static void onGesture(lv_event_t *)
@@ -887,7 +888,7 @@ static void onScanPoll(lv_timer_t *t)
     scanTimer = nullptr;
 }
 static void settingsChanged(bool rebuild, bool report = true);
-static bool wifiOff()
+bool uiWifiOff()
 {
     if (settings.saver) {
         uiAlert("WLAN ist aus", "Zuerst in den Einstellungen den Energiesparmodus ausschalten.");
@@ -898,7 +899,7 @@ static bool wifiOff()
 }
 static void onWifi(lv_event_t *)
 {
-    if (wifiOff()) return;
+    if (uiWifiOff()) return;
     lv_obj_t *o = openOverlay("WLAN wählen");
     scanOverlay = overlay;
     wifiUsedAt = 0;                                         // danach neu verbinden: Die Suche trennt
@@ -906,6 +907,7 @@ static void onWifi(lv_event_t *)
     netScan();
     if (!scanTimer) scanTimer = lv_timer_create(onScanPoll, 500, nullptr);
 }
+void uiChooseWifi() { onWifi(nullptr); }
 static void onFilesStop(lv_event_t *) { filesStop(); closeOverlay(); }
 static lv_obj_t *filesInfo = nullptr;               // null, sobald der Hinweis geschlossen ist
 static int filesTicks;
@@ -918,7 +920,7 @@ static void onFilesPoll(lv_timer_t *t)                      // WLAN geht erst je
 }
 static void onFiles(lv_event_t *e)
 {
-    if (wifiOff()) return;
+    if (uiWifiOff()) return;
     const bool hotspot = lv_event_get_user_data(e) != nullptr;
     wifiFor(true);
     const bool wait = !hotspot && !netConnected();
@@ -1406,7 +1408,7 @@ static void updateSpeed()
 static void updateCpu()
 {
     const bool work = lv_disp_get_inactive_time(nullptr) < 1500 || lv_anim_count_running() || uiMapVisible() || mapLoading() ||
-                      backgroundBusy() || transferBusy() || photoBusy() || filesDecoding() || drawSaving() || filesActive() ||
+                      backgroundBusy() || transferBusy() || photoBusy() || filesDecoding() || drawSaving() || webBusy() || filesActive() ||
                       otaPercent() >= 0 || aiPhase() != AI_IDLE;
     const bool middle = playerPlaying() || (screenOn && toolVisible());
     setCpuFrequencyMhz(screenOn && !settings.saver && work ? 240 : middle && !(screenOn && settings.saver) ? 160 : 80);
@@ -1416,7 +1418,8 @@ static void wifiFor(bool now)                     // now: gleich einschalten, ni
 {
     if (overlay != scanOverlay) scanOverlay = nullptr;
     const bool allowed = settings.wifi && !settings.saver;
-    if (now || uiMapVisible() || filesActive() || connectTimer || filesTimer) wifiUsedAt = millis() | 1;
+    const bool browsing = uiBrowserVisible() && lv_disp_get_inactive_time(nullptr) < 60000;      // beim langen Lesen aus
+    if (now || browsing || uiMapVisible() || filesActive() || connectTimer || filesTimer) wifiUsedAt = millis() | 1;
     else if (wifiUsedAt && millis() - wifiUsedAt > 20000) wifiUsedAt = 0;             // kurz weg und zurück: verbunden bleiben
     const bool noTime = time(nullptr) < 1700000000;                                   // Uhrzeit aus dem Internet
     netEnable(allowed && (wifiUsedAt || noTime || scanOverlay));
@@ -1661,7 +1664,7 @@ static const App APPS[] = {
     { "camera", T_TOOL, "Kamera", nullptr, 0x4B5563 },                       { "dice", T_TOOL, "Würfel", nullptr, 0x7A4BB0 },
     { "snake", T_TOOL, "Snake", nullptr, 0x2E7D32 },                         { "2048", T_TOOL, "2048", "2k", 0xC46A1B },
     { "timers", T_TOOL, "Timer", LV_SYMBOL_LOOP, 0x9A5B13 },                 { "files", T_TOOL, "Dateien", LV_SYMBOL_DIRECTORY, 0x3B6EA8 },
-    { "draw", T_TOOL, "Zeichnen", nullptr, 0xC2417A },
+    { "draw", T_TOOL, "Zeichnen", nullptr, 0xC2417A },                         { "web", T_TOOL, "Browser", nullptr, 0x1D7FA8 },
 };
 static const Tool *findTool(const char *id)
 {
@@ -1669,6 +1672,7 @@ static const Tool *findTool(const char *id)
     if (!strcmp(id, TIMERS_TOOL.id)) return &TIMERS_TOOL;
     if (!strcmp(id, FILES_TOOL.id)) return &FILES_TOOL;
     if (!strcmp(id, DRAW_TOOL.id)) return &DRAW_TOOL;
+    if (!strcmp(id, BROWSER_TOOL.id)) return &BROWSER_TOOL;
     if (!strcmp(id, SNAKE_TOOL.id)) return &SNAKE_TOOL;
     if (!strcmp(id, MERGE_TOOL.id)) return &MERGE_TOOL;
     for (int i = 0; i < TOOL_COUNT; i++) if (!strcmp(id, TOOLS[i].id)) return &TOOLS[i];
@@ -1758,6 +1762,15 @@ static void drawIcon(lv_event_t *e)               // Symbole, die es in der Schr
         lv_draw_polygon(ctx, &solid, tip, 3);
         l.width = 4;
         stroke(-16, 23, 16, 23);
+    } else if (app == "web") {                    // Weltkugel
+        l.width = 3;
+        ring(0, 0, 23, 0, 360);
+        stroke(-21, 0, 21, 0);
+        stroke(0, -21, 0, 21);
+        for (int side : { -1, 1 }) for (int i = 0; i < 8; i++) {
+            const float a = i * PI / 8 - PI / 2, b = a + PI / 8;
+            stroke(lroundf(side * 11 * cosf(a)), lroundf(21 * sinf(a)), lroundf(side * 11 * cosf(b)), lroundf(21 * sinf(b)));
+        }
     } else {                                      // Schlange
         l.width = 8;
         stroke(-18, 14, 4, 14);
@@ -2086,6 +2099,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     wifiLabel = wrapped(p, "", &font_de_20, 0xBBBBBB);
     button(p, LV_SYMBOL_BLUETOOTH " Handy koppeln", onPair, nullptr, 340);
     button(p, LV_SYMBOL_WIFI " WLAN verbinden", onWifi, nullptr, 340);
+    button(p, "Browser", [](lv_event_t *) { openTool(&BROWSER_TOOL); }, nullptr, 340);       // auch ohne Handy erreichbar
     button(p, LV_SYMBOL_DIRECTORY " Dateien ansehen", [](lv_event_t *) { openTool(&FILES_TOOL); }, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über WLAN", onFiles, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über Hotspot", onFiles, (void *)1, 340);

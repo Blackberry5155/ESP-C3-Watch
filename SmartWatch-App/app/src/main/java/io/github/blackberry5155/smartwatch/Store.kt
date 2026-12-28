@@ -29,13 +29,14 @@ class WatchApp(val id: String, val name: String, val about: String, val color: I
             WatchApp("timers", "Timer", "Mehrere Timer mit Namen", 0x9A5B13, R.drawable.ic_app_timers),
             WatchApp("files", "Dateien", "SD-Karte: Bilder, Texte und Musik", 0x3B6EA8, R.drawable.ic_app_files),
             WatchApp("draw", "Zeichnen", "Mit dem Finger malen, speichert auf die SD-Karte", 0xC2417A, R.drawable.ic_app_draw),
+            WatchApp("web", "Browser", "Webseiten lesen über das WLAN der Uhr", 0x1D7FA8, R.drawable.ic_app_web),
             WatchApp("more", "Mehr", "Koppeln, Akku, Update und Version", 0x0F8B8D, R.drawable.ic_app_more),
             WatchApp("settings", "Optionen", "Einstellungen der Uhr", 0x5A5A62, R.drawable.ic_settings)
         )
         /** Was die Uhr am Anfang zeigt. */
-        val FIRST = listOf("messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "files", "more", "settings")
+        val FIRST = listOf("messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "files", "web", "more", "settings")
         /** Apps, die erst mit einer neueren Firmware kamen als [FIRMWARE]. */
-        val SINCE = mapOf("timers" to Look.FIRMWARE, "files" to WatchFiles.FIRMWARE, "draw" to "2.10.0")
+        val SINCE = mapOf("timers" to Look.FIRMWARE, "files" to WatchFiles.FIRMWARE, "draw" to "2.10.0", "web" to "2.13.0")
         fun fits(id: String, firmware: String?) = SINCE[id]?.let { firmware == null || firmware.isNotEmpty() && !Protocol.isNewer(it, firmware) } != false
         fun of(id: String) = ALL.firstOrNull { it.id == id }
 

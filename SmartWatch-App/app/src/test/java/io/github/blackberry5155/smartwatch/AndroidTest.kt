@@ -404,7 +404,7 @@ class AndroidTest {
         compose.onNodeWithContentDescription("Musik entfernen").performScrollTo().performClick(); assertFalse("music" in look().apps)
         compose.onNodeWithContentDescription("Mehr entfernen").assertDoesNotExist()
         compose.onNodeWithContentDescription("Würfel hinzufügen").performScrollTo().performClick()
-        assertEquals(listOf("messages", "ai", "nav", "speed", "timer", "timers", "alarm", "light", "files", "dice", "more", "settings"), look().apps)
+        assertEquals(listOf("messages", "ai", "nav", "speed", "timer", "timers", "alarm", "light", "files", "web", "dice", "more", "settings"), look().apps)
         // Ziehen: Gemini zwei Plätze nach unten, dann ganz nach oben hinaus
         fun drag(app: String, rows: Float) { compose.onNodeWithContentDescription("$app verschieben").performScrollTo().performTouchInput { down(center); val d = 64 * density * rows; repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(0f, d / 20 + if (it == 0) (if (d > 0) 1 else -1) * viewConfiguration.touchSlop else 0f)) }; up() }; compose.waitForIdle() }
         drag("Gemini", 2f); assertEquals(listOf("messages", "nav", "speed", "ai", "timer"), look().apps.take(5))

@@ -58,6 +58,7 @@ void netConnect(const String &ssid, const String &pass)
     WiFi.begin(ssid.c_str(), pass.c_str());
 }
 
+bool netKnown() { return prefs.getString("ssid").length(); }
 bool netConnected() { return WiFi.status() == WL_CONNECTED; }
 
 String netStatus()

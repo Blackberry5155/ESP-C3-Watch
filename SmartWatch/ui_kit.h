@@ -46,6 +46,9 @@ bool uiRinging();                                 // ein Anruf klingelt gerade
 bool uiOnClock();                                 // das Zifferblatt ist die aktuelle Seite
 void uiOpenApps();
 void uiOpenMusic();
+bool uiBrowserVisible();
+bool uiWifiOff();                                 // true = Energiesparen lässt kein WLAN zu und sagt es; sonst schaltet es WLAN ein
+void uiChooseWifi();
 void uiRebuildTool();                             // die offene App neu aufbauen; nicht aus ihren eigenen Ereignissen
 
 // Eine App, die erst beim Öffnen aufgebaut wird. Alles ausser open darf nullptr sein
@@ -60,7 +63,7 @@ struct Tool {
 };
 extern const Tool TOOLS[];                        // tools.cpp
 extern const int TOOL_COUNT;
-extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL, DRAW_TOOL;
+extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL, DRAW_TOOL, BROWSER_TOOL;
 
 // Ein Bild anzeigen (files.cpp): label steht da, bis es gelesen ist
 lv_obj_t *pictureBegin(lv_obj_t *parent, const char *text);

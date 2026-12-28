@@ -70,9 +70,26 @@ In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken s
 | Kamera | drückt den Auslöser der offenen Kamera-App, auch nach 3 Sekunden (braucht die Bedienungshilfe) |
 | Würfel | ein oder zwei Würfel und Münzwurf |
 | Zeichnen | mit dem Finger malen: 12 Farben, 3 Stiftdicken, Radierer und Rückgängig. **Speichern** legt ein PNG im Ordner **zeichnungen** auf der SD-Karte ab, zu sehen unter **Dateien** und in der Handy-App. Das Blatt bleibt beim Verlassen erhalten, nach einem Neustart oder Tiefschlaf ist es leer (ab Firmware 2.10.0) |
+| Browser | Webseiten lesen und suchen, ohne Handy, siehe [Browser](#browser) (ab Firmware 2.13.0) |
 | Snake, 2048 | mit Wischen gesteuert, **Beenden** führt zurück |
 
 Der Wecker braucht die Uhrzeit vom Handy: Nach leerem Akku muss sich die Uhr zuerst einmal verbinden.
+
+## Browser
+Ab Firmware 2.13.0, unter **Mehr → Browser** oder als eigene App (in der Handy-App auf der Seite **Apps** holen). Er lädt über das WLAN der Uhr, ein Handy braucht es nicht. Ist noch kein Netz gespeichert, führt **WLAN wählen** dorthin.
+- **Suchen:** **Suche oder Adresse** antippen. Eine Adresse wie `wikipedia.org` öffnet die Uhr direkt, alles andere sucht sie mit DuckDuckGo oder Wikipedia (umschaltbar im Menü).
+- **Lesen:** Der Artikel steht zuoberst, Menüs und Fusszeile darunter. Blaue Wörter sind Verweise. Bilder lädt die Uhr erst beim Antippen, und nur JPG und PNG. Lange Seiten kommen in Teilen, **Weiterlesen** zeigt den nächsten.
+- **Leiste unten:** zurück, neu laden oder abbrechen, suchen, Menü. Nach rechts wischen geht auch zurück.
+- **Favoriten:** im Menü hinzufügen oder entfernen, bis zu 12. Sie bleiben auf der Uhr gespeichert, der Verlauf nur bis zum Neustart.
+
+Was er nicht kann:
+- **JavaScript:** Seiten, die ohne nichts anzeigen, bleiben leer. Dazu gehören viele Apps im Netz, Videos und Karten.
+- **Anmelden:** keine Passwörter und keine Cookies.
+- **Aussehen:** Er zeigt Text und Verweise untereinander, nicht das Layout der Seite.
+- **Schrift:** nur lateinische Buchstaben, keine Emojis.
+- Von sehr langen Seiten zeigt er nur den Anfang.
+
+Verbindungen sind verschlüsselt und die Uhr prüft das Zertifikat der Website, aber nicht, ob es abgelaufen ist. Bei Seiten ohne Verschlüsselung steht oben **Nicht verschlüsselt**; Eingaben von einer verschlüsselten Seite schickt sie nie unverschlüsselt weiter.
 
 ## Dateien und Musik
 Ab Firmware 2.8.0 und Handy-App 1.9.0. An der Uhr unter **Dateien** (vorher in der Handy-App auf der Seite **Apps** holen) oder **Mehr → Dateien ansehen**, in der Handy-App auf der Seite **Uhr**.
@@ -171,7 +188,7 @@ Ein Release der Uhr entsteht von selbst: `FW_VERSION` in `app.h` erhöhen und au
 
 ## Stromsparen
 Ist das Display aus, schläft die ganze Uhr, siehe „Schlaf bei dunklem Display“. Ab Firmware 2.11.0 spart sie auch sonst:
-- **WLAN** geht nur an, solange es gebraucht wird: Karte, Dateien über WLAN, Netz wählen, oder wenn die Uhrzeit fehlt. Die Karte braucht darum beim Öffnen ein paar Sekunden zum Verbinden.
+- **WLAN** geht nur an, solange es gebraucht wird: Karte, Browser, Dateien über WLAN, Netz wählen, oder wenn die Uhrzeit fehlt. Karte und Browser brauchen darum beim Öffnen ein paar Sekunden zum Verbinden.
 - **Prozessor:** voller Takt beim Berühren, bei Bewegung und beim Übertragen, sonst ein Drittel davon.
 - **Mikrofon und Lautsprecher** sind schon ab dem Start in Ruhe.
 - **Handy nicht in Reichweite:** Die Uhr sucht es weiterhin alle 5 Minuten, aber zwei von drei Malen nur 10 statt 25 Sekunden lang.

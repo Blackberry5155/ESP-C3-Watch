@@ -93,6 +93,6 @@ class WatchFilesTest {
         assertEquals(410, (WatchFiles.look(raw, WatchFile("/b.565")) as WatchFiles.Look.Picture).bitmap.width)
     }
     @Test fun `Neue App nur mit passender Firmware`() {
-        assertFalse(WatchApp.fits("draw", "2.9.0")); assertTrue(WatchApp.fits("draw", "2.10.0")); assertFalse(WatchApp.fits("files", "2.7.5")); assertTrue(WatchApp.fits("files", "2.8.0")); assertTrue(WatchApp.fits("timers", "2.6.0")); assertFalse(WatchApp.fits("timers", "2.5.0")); assertTrue(WatchApp.fits("calc", "2.5.0"))
+        assertFalse(WatchApp.fits("draw", "2.9.0")); assertTrue(WatchApp.fits("draw", "2.10.0")); assertFalse(WatchApp.fits("web", "2.12.0")); assertTrue(WatchApp.fits("web", "2.13.0")); assertFalse(WatchApp.fits("files", "2.7.5")); assertTrue(WatchApp.fits("files", "2.8.0")); assertTrue(WatchApp.fits("timers", "2.6.0")); assertFalse(WatchApp.fits("timers", "2.5.0")); assertTrue(WatchApp.fits("calc", "2.5.0"))
     }
 }
