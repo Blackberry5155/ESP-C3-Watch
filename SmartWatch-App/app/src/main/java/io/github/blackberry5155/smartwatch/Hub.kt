@@ -62,6 +62,7 @@ object Hub : BleLink.Events {
     lateinit var pictures: Pictures; private set
     lateinit var custom: Customizer; private set
     lateinit var lock: WatchLock; private set
+    lateinit var apps: WatchApps; private set
     lateinit var backup: Backup; private set
     lateinit var player: Player; private set
     lateinit var files: WatchFiles; private set
@@ -94,6 +95,7 @@ object Hub : BleLink.Events {
             override fun send(line: String) = ble.sendNow(line)
             override suspend fun picture(id: String, pixels: ByteArray, progress: (Float) -> Unit) = withContext(Dispatchers.Default) { ble.picture(id, pixels, progress) }
         })
+        apps = WatchApps(settings)
         lock = WatchLock(settings) { ble.ready && normal && ble.sendNow(it) }
         player = Player(app)
         files = WatchFiles(app, scope, object : WatchFiles.Link {
@@ -127,6 +129,7 @@ object Hub : BleLink.Events {
         settings.edit().putString("address", address).apply()
         custom.forget()
         lock.forget()
+        apps.forget()
         watch.value = WatchState(address, steps = watch.value.steps, charges = watch.value.charges, trust = if (address == null) Trust.OK else Trust.CODE)
         if (address == null) ble.disconnect() else { WatchService.start(context); ble.pair(address) }
     }
@@ -177,6 +180,7 @@ object Hub : BleLink.Events {
             "photo" -> photos.show(j.getLong("id"))
             "send" -> outbox.add(j.getLong("id"), j.getString("app"), j.getString("name"), j.getString("msg"))
             "config" -> custom.report(j)
+            "apps" -> apps.report(j)
             "contacts" -> contacts.lines().forEach(ble::send)
             "call" -> calls.act(action)
             "music" -> music.act(action)
@@ -212,6 +216,7 @@ object Hub : BleLink.Events {
         Log.add("Uhr: Firmware ${firmware ?: "alt"}${if (sleeping) ", kurze Kontrolle" else ""}")
         ble.send("setTime(${System.currentTimeMillis() / 1000})\n")
         watch.value = watch.value.copy(firmware = firmware ?: "")
+        apps.firmware(firmware ?: "")
         sleeps(sleeping)
         calls.report()
         messages.flush()
@@ -245,7 +250,7 @@ object Hub : BleLink.Events {
     }
 
     private suspend fun loadContacts() { withContext(Dispatchers.IO) { contacts.load() }; contactsAt = SystemClock.elapsedRealtime() }
-    private fun hello() = ble.send(Protocol.line("hello", "contacts" to contacts.revision))
+    private fun hello() = ble.send(Protocol.line("hello", "contacts" to contacts.revision, "apps" to apps.mark))
     /** Neue Kontakte oder gerade erteilte Berechtigung: Die Uhr holt die Liste, wenn sich etwas geändert hat. */
     suspend fun refreshContacts() {
         val before = contacts.revision

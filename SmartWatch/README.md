@@ -53,7 +53,7 @@ Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
 **Tempo:** kommt vom GPS des Handys (Freigabe „Genauer Standort“).
 
 ## Apps
-In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken schon in der Uhr; die Seite bestimmt, welche sie zeigt. Neue Apps kommen mit einem Update der Uhr.
+In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken schon in der Uhr; die Seite bestimmt, welche sie zeigt. Neue Apps kommen mit einem Update der Uhr, ab Firmware 2.17.0 und Handy-App 1.15.0 ohne neue Handy-App: Die Uhr schickt ihr die Liste mit Namen, Beschreibung und Symbol.
 - **Hinzufügen und entfernen:** **Holen** und **Entfernen**, die Uhr ändert ihre Liste sofort. **Mehr** und **Optionen** bleiben immer.
 - **Anordnen:** am Griff rechts ziehen.
 - Schläft die Uhr, übernimmt sie alles bei der nächsten Verbindung.
@@ -75,6 +75,8 @@ In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken s
 | Snake, 2048 | mit Wischen gesteuert, **Beenden** führt zurück |
 
 Der Wecker braucht die Uhrzeit vom Handy: Nach leerem Akku muss sich die Uhr zuerst einmal verbinden.
+
+**Eine neue App programmieren:** Kennung in `APP_IDS` (`app.h`) und eine Zeile am Ende von `APPS` (`ui.cpp`) mit Name, Farbe, Beschreibung und Symbol als SVG-Pfad (24 x 24, weisse Linie). Fehlt etwas davon, bricht das Kompilieren ab. An der Handy-App ändert sich nichts, ausser die App braucht neue Daten oder Funktionen vom Handy.
 
 ## Browser
 Ab Firmware 2.13.0, unter **Mehr → Browser** oder als eigene App (in der Handy-App auf der Seite **Apps** holen). Er lädt über das WLAN der Uhr, ein Handy braucht es nicht. Ist noch kein Netz gespeichert, führt **WLAN wählen** dorthin. Zeigt Version 2.13.0 immer „Die Website antwortet nicht", hilft Firmware 2.14.0.

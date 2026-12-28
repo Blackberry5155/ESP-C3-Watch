@@ -1656,21 +1656,58 @@ static void buildSettings()
 }
 
 // ---------- Apps und obere Leiste ----------
-struct App { const char *id; int page; const char *name, *icon; uint32_t color; };       // ohne icon: drawIcon()
-static const App APPS[] = {
-    { "messages", T_MESSAGES, "Nachrichten", LV_SYMBOL_ENVELOPE, 0x1F6FEB }, { "ai", T_AI, "Gemini", nullptr, 0x6A4BD8 },
-    { "nav", T_NAV, "Navigation", LV_SYMBOL_GPS, 0x1E8E4A },                 { "speed", T_SPEED, "Tempo", nullptr, 0xC23B3B },
-    { "music", T_MUSIC, "Musik", LV_SYMBOL_AUDIO, 0xD0427F },                { "timer", T_TIMER, "Stoppuhr", nullptr, 0xD9822B },
-    { "more", T_MORE, "Mehr", LV_SYMBOL_LIST, 0x0F8B8D },                    { "settings", T_SETTINGS, "Optionen", LV_SYMBOL_SETTINGS, 0x5A5A62 },
-    { "alarm", T_TOOL, "Wecker", LV_SYMBOL_BELL, 0xE0512F },                 { "light", T_TOOL, "Licht", nullptr, 0xB98A00 },
-    { "calc", T_TOOL, "Rechner", "÷", 0x3D6E8F },                            { "notes", T_TOOL, "Notizen", LV_SYMBOL_EDIT, 0xA8761E },
-    { "weather", T_TOOL, "Wetter", nullptr, 0x2C8FD6 },                      { "calendar", T_TOOL, "Kalender", "31", 0xB5394E },
-    { "camera", T_TOOL, "Kamera", nullptr, 0x4B5563 },                       { "dice", T_TOOL, "Würfel", nullptr, 0x7A4BB0 },
-    { "snake", T_TOOL, "Snake", nullptr, 0x2E7D32 },                         { "2048", T_TOOL, "2048", "2k", 0xC46A1B },
-    { "timers", T_TOOL, "Timer", LV_SYMBOL_LOOP, 0x9A5B13 },                 { "files", T_TOOL, "Dateien", LV_SYMBOL_DIRECTORY, 0x3B6EA8 },
-    { "draw", T_TOOL, "Zeichnen", nullptr, 0xC2417A },                         { "web", T_TOOL, "Browser", nullptr, 0x1D7FA8 },
-    { "recorder", T_TOOL, "Mikrofon", nullptr, 0xB3373C },
+// Die Handy-App bekommt diese Liste von der Uhr (appsReport). Eine neue App braucht darum keine neue Handy-App: unten anfügen,
+// mit Beschreibung und Symbol fürs Handy. Das Symbol ist ein SVG-Pfad in 24 x 24, gezeichnet als weisse Linie der Breite 2.
+struct App { const char *id; int page; const char *name, *icon; uint32_t color; const char *about, *path; };       // ohne icon: drawIcon()
+static constexpr App APPS[] = {
+    { "messages", T_MESSAGES, "Nachrichten", LV_SYMBOL_ENVELOPE, 0x1F6FEB, "WhatsApp und Signal lesen und schreiben" },
+    { "ai", T_AI, "Gemini", nullptr, 0x6A4BD8, "Fragen sprechen oder tippen" },
+    { "nav", T_NAV, "Navigation", LV_SYMBOL_GPS, 0x1E8E4A, "Abbiegehinweise und Karte" },
+    { "speed", T_SPEED, "Tempo", nullptr, 0xC23B3B, "Tacho mit dem GPS des Handys" },
+    { "music", T_MUSIC, "Musik", LV_SYMBOL_AUDIO, 0xD0427F, "Handy steuern oder Lieder von der SD-Karte über die Uhr hören" },
+    { "timer", T_TIMER, "Stoppuhr", nullptr, 0xD9822B, "Zeit stoppen" },
+    { "more", T_MORE, "Mehr", LV_SYMBOL_LIST, 0x0F8B8D, "Koppeln, Akku, Update und Version" },
+    { "settings", T_SETTINGS, "Optionen", LV_SYMBOL_SETTINGS, 0x5A5A62, "Einstellungen der Uhr" },
+    { "alarm", T_TOOL, "Wecker", LV_SYMBOL_BELL, 0xE0512F, "Bis zu 8 Wecker, vibriert auch aus dem Schlaf" },
+    { "light", T_TOOL, "Licht", nullptr, 0xB98A00, "Taschenlampe in Weiss oder Rot" },
+    { "calc", T_TOOL, "Rechner", "÷", 0x3D6E8F, "Grundrechenarten mit Klammern" },
+    { "notes", T_TOOL, "Notizen", LV_SYMBOL_EDIT, 0xA8761E, "Listen zum Abhaken, am Handy geschrieben" },
+    { "weather", T_TOOL, "Wetter", nullptr, 0x2C8FD6, "Vorhersage für 7 Tage" },
+    { "calendar", T_TOOL, "Kalender", "31", 0xB5394E, "Termine der nächsten 7 Tage" },
+    { "camera", T_TOOL, "Kamera", nullptr, 0x4B5563, "Löst die Kamera am Handy aus" },
+    { "dice", T_TOOL, "Würfel", nullptr, 0x7A4BB0, "Ein oder zwei Würfel, dazu Münzwurf" },
+    { "snake", T_TOOL, "Snake", nullptr, 0x2E7D32, "Spiel, mit Wischen gesteuert" },
+    { "2048", T_TOOL, "2048", "2k", 0xC46A1B, "Zahlen zusammenschieben" },
+    { "timers", T_TOOL, "Timer", LV_SYMBOL_LOOP, 0x9A5B13, "Mehrere Timer mit Namen" },
+    { "files", T_TOOL, "Dateien", LV_SYMBOL_DIRECTORY, 0x3B6EA8, "SD-Karte: Bilder, Texte und Musik" },
+    { "draw", T_TOOL, "Zeichnen", nullptr, 0xC2417A, "Mit dem Finger malen, speichert auf die SD-Karte" },
+    { "web", T_TOOL, "Browser", nullptr, 0x1D7FA8, "Webseiten lesen über das WLAN der Uhr" },
+    { "recorder", T_TOOL, "Mikrofon", nullptr, 0xB3373C, "Aufnehmen, anhören und aufs Handy kopieren" },
 };
+static constexpr int APP_COUNT_ALL = sizeof(APPS) / sizeof(APPS[0]), DRAWN_AT_PHONE = 23;     // so viele Symbole bringt die Handy-App selbst mit
+static constexpr bool appsComplete()
+{
+    for (int i = 0; i < APP_COUNT_ALL; i++) if (!APPS[i].about || (i >= DRAWN_AT_PHONE && !APPS[i].path)) return false;
+    return APP_COUNT_ALL == sizeof(APP_IDS) / sizeof(APP_IDS[0]);
+}
+static_assert(appsComplete(), "Jede App braucht eine Kennung in APP_IDS, eine Beschreibung und ein Symbol fürs Handy");
+void appsReport(const String &known)              // known: Kennzeichen der Liste, die das Handy schon hat
+{
+    String list;
+    for (const char *id : APP_IDS) for (const App &a : APPS) {
+        if (strcmp(a.id, id)) continue;
+        char color[8];
+        snprintf(color, sizeof(color), "%06X", (unsigned)a.color);
+        list += String(list.length() ? "," : "") + "{\"id\":\"" + id + "\",\"n\":" + jsonQuote(a.name) + ",\"a\":" + jsonQuote(a.about) + ",\"c\":\"" + color + "\"" +
+                (a.path ? ",\"p\":" + jsonQuote(a.path) : String()) + "}";
+    }
+    list = "\"v\":[" + list + "]";
+    uint32_t sum = 2166136261u;                   // FNV-1a
+    for (unsigned i = 0; i < list.length(); i++) sum = (sum ^ (uint8_t)list[i]) * 16777619u;
+    char mark[12];
+    snprintf(mark, sizeof(mark), "%08x", (unsigned)sum);
+    if (known != mark) bleSend(String("{\"t\":\"apps\",\"r\":\"") + mark + "\"," + list + "}");
+}
 static const Tool *findTool(const char *id)
 {
     if (!strcmp(id, ALARM_TOOL.id)) return &ALARM_TOOL;

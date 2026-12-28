@@ -101,7 +101,11 @@ import kotlin.math.roundToInt
     }
 }
 @Composable private fun AppIcon(a: WatchApp) = Box(Modifier.size(40.dp).background(Color(0xFF000000 or a.color.toLong()), CircleShape), Alignment.Center) {
-    Icon(painterResource(a.icon), null, Modifier.size(22.dp), Color.White)
+    when {
+        a.drawn != null -> Icon(a.drawn, null, Modifier.size(22.dp), Color.White)
+        a.icon != 0 -> Icon(painterResource(a.icon), null, Modifier.size(22.dp), Color.White)
+        else -> Text(a.name.take(1), Modifier.clearAndSetSemantics { }, Color.White)
+    }
 }
 
 /** Beim Ziehen verschieben sich die Zeilen nur in der Anzeige; die neue Reihenfolge gilt nach dem Loslassen. */

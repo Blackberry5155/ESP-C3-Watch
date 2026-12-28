@@ -338,6 +338,7 @@ void gbHandleLine(const std::string &line)
     } else if (type == "hello") {
         state.phoneApp = true;
         stepsReport();
+        if (f.count("apps")) appsReport(f["apps"]);              // vor den Einstellungen: darin stehen die Kennungen
         settingsReport();
         lockReport();
         stepDaysReport();

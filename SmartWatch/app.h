@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.16.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.17.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine {
@@ -59,7 +59,7 @@ struct Note { bool done; String text; };
 struct Timer { int seconds; String name; };       // gespeicherter Timer (timers.cpp)
 struct Running { time_t end; int left; String name; };    // gestarteter Timer; end 0 = angehalten, dann bleiben left Sekunden
 static const size_t MAX_ALARMS = 8, MAX_NOTES = 20, MAX_TIMERS = 8, MAX_FACES = 6, MAX_FACE = 600;      // MAX_FACE: Bytes
-// Kennungen der Apps, gleich in der Handy-App (Store.kt). "more" und "settings" bleiben immer: Dort koppelt man die Uhr
+// Kennungen der Apps, die Einzelheiten stehen in APPS (ui.cpp). "more" und "settings" bleiben immer: Dort koppelt man die Uhr
 static const char *const APP_IDS[] = { "messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "calc", "notes", "weather",
                                        "calendar", "camera", "dice", "snake", "2048", "timers", "files", "draw", "web", "recorder", "more", "settings" };
 struct Settings {
@@ -176,6 +176,7 @@ void gbSetTime(const std::string &line);
 bool gbIsMessage(const std::string &line);
 extern time_t chatTime;                       // Uhrzeit für neue Chatzeilen; 0 = jetzt
 String jsonQuote(const String &s);
+void appsReport(const String &known);         // Liste aller Apps für die Handy-App (ui.cpp)
 uint32_t newId();                             // Nummer für einen Auftrag ans Handy
 void chatSend(uint32_t uid, const String &text);   // eigene Nachricht anhängen und dem Handy übergeben
 void chatAdd(int app, const String &name, bool book);   // Kontakt ohne Verlauf

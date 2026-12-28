@@ -92,6 +92,28 @@ class WatchFilesTest {
         val raw = File(app.cacheDir, "b.565").apply { writeBytes(Pictures(app).pixels("d0000001")) }
         assertEquals(410, (WatchFiles.look(raw, WatchFile("/b.565")) as WatchFiles.Look.Picture).bitmap.width)
     }
+    @Test fun `Liste der Apps von der Uhr`() {
+        fun one(id: String, name: String, path: String = "") = """{"id":"$id","n":"$name","a":"Text","c":"FF8800","p":"$path"}"""
+        fun list(vararg a: String) = org.json.JSONObject("""{"t":"apps","r":"abc12345","v":[${a.joinToString(",")}]}""")
+        val ends = one("more", "Mehr") + "," + one("settings", "Optionen")
+        val store = app.getSharedPreferences("apps", 0).apply { edit().clear().commit() }
+        try {
+            WatchApp.fromWatch = null
+            val apps = WatchApps(store); assertEquals("", apps.mark); assertFalse(WatchApp.fits("herz", "2.16.0").let { WatchApp.of("herz") != null })
+            // Unbrauchbares ändert nichts
+            apps.report(list(one("herz", "Herz"))); apps.report(org.json.JSONObject("{}")); assertNull(WatchApp.fromWatch); assertEquals("", apps.mark)
+            apps.report(list(one("music", "Musik"), one("herz", "Herz", "M4,12h16"), one("kaputt", "Kaputt", "M4,12h1x!6"), one("Böse/..", "X"), one("leer", ""), one("herz", "Doppelt"), "7", ends))
+            assertEquals(listOf("music", "herz", "kaputt", "more", "settings"), WatchApp.ALL.map { it.id }); assertEquals("abc12345", apps.mark)
+            val heart = WatchApp.of("herz")!!; assertEquals("Herz", heart.name); assertEquals(0xFF8800, heart.color); assertNotNull(heart.drawn); assertEquals(0, heart.icon)
+            assertNull(WatchApp.of("kaputt")!!.drawn); assertEquals(R.drawable.ic_app_music, WatchApp.of("music")!!.icon); assertTrue(WatchApp.fits("herz", "9.0.0"))
+            assertEquals(listOf("herz", "more", "settings"), WatchApp.add(listOf("more", "settings"), "herz"))
+            // Bleibt nach einem Neustart der Handy-App; eine ältere Firmware oder eine andere Uhr vergisst die Liste
+            WatchApp.fromWatch = null; assertEquals("abc12345", WatchApps(store).mark); assertNotNull(WatchApp.of("herz"))
+            apps.firmware("2.17.0"); assertNotNull(WatchApp.of("herz")); apps.firmware("2.16.0"); assertNull(WatchApp.of("herz")); assertEquals("", apps.mark); assertEquals("", WatchApps(store).mark)
+            // Eine Sicherung behält Apps, die gerade niemand kennt
+            assertEquals(listOf("herz", "more", "settings"), Look(apps = listOf("herz", "herz", "../x", "more")).clean().apps)
+        } finally { WatchApp.fromWatch = null }
+    }
     @Test fun `Neue App nur mit passender Firmware`() {
         assertFalse(WatchApp.fits("draw", "2.9.0")); assertTrue(WatchApp.fits("draw", "2.10.0")); assertFalse(WatchApp.fits("web", "2.12.0")); assertTrue(WatchApp.fits("web", "2.13.0")); assertFalse(WatchApp.fits("recorder", "2.15.2")); assertTrue(WatchApp.fits("recorder", "2.16.0")); assertFalse(WatchApp.fits("files", "2.7.5")); assertTrue(WatchApp.fits("files", "2.8.0")); assertTrue(WatchApp.fits("timers", "2.6.0")); assertFalse(WatchApp.fits("timers", "2.5.0")); assertTrue(WatchApp.fits("calc", "2.5.0"))
     }

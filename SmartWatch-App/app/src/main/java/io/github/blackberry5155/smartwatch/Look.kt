@@ -28,10 +28,10 @@ data class Look(
     fun faceName() = layout?.name ?: NAMES.getOrElse(face) { NAMES[SPORT] }
     /** Werte aus einer Datei auf das begrenzen, was die Uhr annimmt. */
     fun clean(): Look {
-        val ids = apps.filter { WatchApp.of(it) != null }.distinct()
+        val ids = apps.filter(WatchApp::valid).distinct().take(100)              // unbekannte lässt die Uhr weg
         return copy(dim = dim.coerceIn(0, 80), brightness = brightness.coerceIn(10, 100), timeout = timeout.coerceIn(10, 120), goal = goal.coerceIn(1000, 30000),
             replies = replies.map { Protocol.watchName(it).take(MAX_REPLY) }.filter(String::isNotEmpty).distinct().take(MAX_REPLIES),
-            apps = ids + WatchApp.ALL.filter { it.fixed && it.id !in ids }.map { it.id }, alarms = alarms.take(MAX_ALARMS),
+            apps = ids + WatchApp.BUILT_IN.filter { it.fixed && it.id !in ids }.map { it.id }, alarms = alarms.take(MAX_ALARMS),
             notes = notes.map { Memo(it.done, noteText(it.text)) }.filter { it.text.isNotEmpty() }.let { all -> (minOf(all.size, MAX_NOTES) downTo 0).first { fits(all.take(it)) }.let(all::take) },
             timers = timers.map { it.copy(name = timerName(it.name)) }.take(MAX_TIMERS), faces = faces.take(MAX_FACES))
     }

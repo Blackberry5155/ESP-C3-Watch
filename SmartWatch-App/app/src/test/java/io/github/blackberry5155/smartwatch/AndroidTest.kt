@@ -87,6 +87,7 @@ class AndroidTest {
     }
 
     @Before fun fresh() {
+        WatchApp.fromWatch = null
         app.getSharedPreferences("t", 0).edit().clear().commit()
         messages = Messages(app, app.getSharedPreferences("t", 0), photos) { sent += it }
     }
@@ -415,6 +416,19 @@ class AndroidTest {
         assertEquals(listOf("messages", "ai", "nav"), look().apps.take(3))
         compose.onNodeWithText("Auf der Uhr").performScrollTo()
     }
+    /** Eine App, die diese Handy-App nicht kennt: Name, Text, Farbe und Symbol kommen von der Uhr. */
+    @Test fun appsVonDerUhr() {
+        val known = WatchApp.BUILT_IN.map { org.json.JSONObject().put("id", it.id).put("n", it.name).put("a", it.about).put("c", "%06X".format(it.color)) }
+        val new = org.json.JSONObject().put("id", "herz").put("n", "Herz").put("a", "Eine App von morgen").put("c", "C2185B").put("p", "M12,20c-9,-6 -9,-14 -4,-14c2,0 4,2 4,3c0,-1 2,-3 4,-3c5,0 5,8 -4,14z")
+        val plain = org.json.JSONObject().put("id", "ohne").put("n", "Zebra").put("a", "Ohne Symbol").put("c", "3D6E8F")
+        WatchApp.fromWatch = WatchApp.parse(org.json.JSONObject().put("v", org.json.JSONArray(known + new + plain)))
+        store("apps-uhr", true, Look()) { look ->
+            compose.onNodeWithContentDescription("Herz hinzufügen").performScrollTo().performClick()
+            assertEquals(listOf("recorder", "herz", "more", "settings"), look().apps.takeLast(4))
+            compose.onNodeWithContentDescription("Zebra hinzufügen").performScrollTo()
+            compose.onNodeWithText("Herz").assertExists()
+        }
+    }
     @Test fun appsHell() = store("apps-hell", false, Look(), newest.copy(connected = false, asleep = true)) { compose.onNodeWithContentDescription("Snake hinzufügen").performScrollTo() }
     @Test fun appsGross() = store("apps-gross", true, Look(), scale = 2f) { compose.onNodeWithContentDescription("Navigation verschieben").assertExists() }
     @Test fun appsAlt() = page("apps-alt", 1, true, connected.copy(firmware = "2.4.1"), true) { compose.onNodeWithText("Uhr aktualisieren").performClick(); compose.onNodeWithText("Software der Uhr").assertIsDisplayed() }
@@ -450,9 +464,13 @@ class AndroidTest {
     @Test fun `Apps passen zur Firmware`() {
         val code = File("../../SmartWatch/app.h").readText()
         val ids = Regex("APP_IDS\\[] = \\{([^}]*)}").find(code)!!.groupValues[1].split(',').map { it.trim().trim('"') }
-        assertEquals(ids, WatchApp.ALL.map { it.id }); assertEquals(WatchApp.FIRMWARE, "2.5.0")
+        assertEquals(WatchApp.FIRMWARE, "2.5.0")
         val ui = File("../../SmartWatch/ui.cpp").readText()
-        for (a in WatchApp.ALL) assertTrue(a.id, Regex("\\{ \"${a.id}\", T_\\w+, \"${a.name}\", [^}]*0x%06X \\}".format(a.color)).containsMatchIn(ui))
+        // Neue Apps stehen nur in der Firmware. Alles, was die Handy-App von ihnen zeigt, muss sie dort finden
+        val rows = Regex("""\{ "([a-z0-9_-]+)", T_\w+, "([^"]+)", (?:nullptr|LV_\w+|"[^"]+"), 0x([0-9A-F]{6}), "([^"]+)"(?:, "([^"]+)")? }""").findAll(ui).map { it.groupValues }.associateBy { it[1] }
+        assertEquals(ids.toSet(), rows.keys); assertTrue(ids.containsAll(WatchApp.BUILT_IN.map { it.id }))
+        val sent = WatchApp.parse(org.json.JSONObject().put("v", org.json.JSONArray(ids.map { id -> rows[id]!!.let { org.json.JSONObject().put("id", id).put("n", it[2]).put("c", it[3]).put("a", it[4]).put("p", it[5]) } })))!!
+        assertEquals(ids, sent.map { it.id }); for (a in sent) assertTrue("${a.id}: Symbol fürs Handy", a.icon != 0 || a.drawn != null)
         assertEquals(listOf("b", "a"), WatchApp.move(listOf("a", "b"), 0, 9)); assertEquals(listOf("more", "ai", "dice"), WatchApp.add(listOf("more", "ai"), "dice"))
     }
     @Test fun `Vorhersage und Termine`() {
@@ -598,7 +616,7 @@ class AndroidTest {
         assertNull(custom2.state.value.look); custom2.report(org.json.JSONObject(Look().fields())); assertEquals(look, custom2.state.value.look)
         for (bad in listOf("", "x", "[]", "{}", """{"type":"smartwatch-sicherung","version":2}""")) assertThrows(bad, Problem::class.java) { backup.read(bad) }
         val odd = backup.read("""{"type":"smartwatch-sicherung","version":1,"pictures":{"../../x":"aaaa","deadbeef":"aaaa","1234abcd":5},"steps":{"x":1,"20261201":"a"},"look":{"bg":"deadbeef","brightness":999,"apps":"x\nai","notes":"0a\n1"}}""")
-        assertTrue(odd.pictures.isEmpty()); assertEquals("", odd.look!!.bg); assertEquals(100, odd.look!!.brightness); assertEquals(listOf("ai", "more", "settings"), odd.look!!.apps); assertEquals(1, odd.look!!.notes.size)
+        assertTrue(odd.pictures.isEmpty()); assertEquals("", odd.look!!.bg); assertEquals(100, odd.look!!.brightness); assertEquals(listOf("x", "ai", "more", "settings"), odd.look!!.apps); assertEquals(1, odd.look!!.notes.size)
         var applied = false
         backupPage = { BackupPage(c, apply = { applied = true }) }
         page("sicherung", 4, true, watch26, true) { compose.onNodeWithText("Wiederherstellen").performClick(); assertTrue(applied); compose.waitForIdle(); dialog = true }
