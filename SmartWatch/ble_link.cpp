@@ -332,14 +332,20 @@ uint32_t bleVoiceChunk()
     int mtu = c != NONE ? ble_att_mtu(c) : 23;
     return constrain(mtu - 3 - 4, 16, 240);
 }
-void bleSendVoice(uint32_t offset, const uint8_t *data, size_t length)    // Paket: Position (4 Bytes), Daten
+static bool sendPacket(uint32_t offset, const uint8_t *data, size_t length)              // Paket: Position (4 Bytes), Daten
 {
     uint8_t packet[244];
     memcpy(packet, &offset, 4);
     memcpy(packet + 4, data, length);
-    notify(voiceHandle, packet, length + 4);      // was fehlt, verlangt das Handy noch einmal
+    return notify(voiceHandle, packet, length + 4);
 }
-void bleOtaReport(const String &s) { notify(ctrlHandle, s.c_str(), s.length()); }
+// Was fehlt, verlangt das Handy noch einmal
+void bleSendVoice(uint32_t offset, const uint8_t *data, size_t length) { sendPacket(offset, data, length); }
+bool bleSendFile(uint32_t offset, const uint8_t *data, size_t length)     // oberstes Bit: Datei statt Aufnahme
+{
+    return os_msys_num_free() > 10 && sendPacket(offset | 0x80000000u, data, length);      // etwas Platz für alles andere lassen
+}
+bool bleOtaReport(const String &s) { return notify(ctrlHandle, s.c_str(), s.length()); }
 
 void bleHello() { greet = true; }
 

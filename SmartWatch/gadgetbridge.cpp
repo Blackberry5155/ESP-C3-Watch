@@ -286,6 +286,8 @@ void gbHandleLine(const std::string &line)
     } else if (type == "musicstate") {
         state.playing = f["state"] == "play";
         uiMusicChanged();
+    } else if (type == "file") {
+        filePhoneSays(f["msg"]);
     } else if (type == "weather") {
         state.weather = String((int)lround(f["temp"].toFloat() - 273.15f)) + "°C " + f["txt"];
         if (f["loc"].length()) state.weather += ", " + f["loc"];

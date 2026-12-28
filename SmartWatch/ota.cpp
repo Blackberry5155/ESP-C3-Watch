@@ -1,5 +1,5 @@
 // Firmware-Update über Bluetooth (Gegenstück: tools/update.html).
-// Hintergrundbilder kommen auf demselben Weg und gehen weiter an background.cpp.
+// Hintergrundbilder und Dateien nehmen denselben Weg und gehen weiter an background.cpp und transfer.cpp.
 // Eine Firmware nimmt die Uhr nur an, solange an der Uhr die Seite "Update-Modus" offen ist.
 #include <Update.h>
 #include "app.h"
@@ -16,7 +16,7 @@ static void stopUpdate()
 
 void otaControl(const String &cmd)
 {
-    if (!total && backgroundControl(cmd)) return;
+    if (!total && (backgroundControl(cmd) || transferControl(cmd))) return;
     if (!enabled) { bleOtaReport("ERR Update-Modus an der Uhr nicht offen"); return; }
     if (cmd.startsWith("BEGIN ")) {
         stopUpdate();
@@ -34,7 +34,7 @@ void otaControl(const String &cmd)
 }
 void otaData(const uint8_t *data, size_t length)
 {
-    if (!total && backgroundData(data, length)) return;
+    if (!total && (backgroundData(data, length) || transferData(data, length))) return;
     if (!enabled || !total || received + length > total) return;
     if (Update.write((uint8_t *)data, length) != length) { stopUpdate(); bleOtaReport("ERR Schreibfehler"); return; }
     received += length;

@@ -12,6 +12,8 @@ Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, da
 - **Gemini:** Frage sprechen oder tippen, die Antwort steht auf der Uhr. Läuft über die Gemini-App am Handy, ohne API-Schlüssel
 - **Navigation:** Abbiegehinweise aus Google Maps und eine Karte von OpenStreetMap
 - **Alltag:** Schritte, Tempo, Musik, Wecker, Taschenlampe, Stoppuhr, mehrere Timer mit Namen und Handysuche
+- **Dateien:** Bilder, Texte und Musik auf der SD-Karte ansehen und abspielen, an der Uhr und in der App. Kopieren in beide Richtungen und Löschen
+- **Musik von der SD-Karte:** aus dem Lautsprecher der Uhr oder über das Handy in dessen Bluetooth-Kopfhörer
 - **App-Store:** in der Handy-App wählen, welche Apps die Uhr zeigt und in welcher Reihenfolge. Dazu gibt es Rechner, Notizen, Wetter, Kalender, Kamera-Auslöser, Würfel, Snake und 2048
 - **Anpassen:** sechs Zifferblätter oder ein selbst gestaltetes, eigenes Hintergrundbild, Farben, Anzeigen und Schnellantworten
 - **Sperre:** PIN für die Uhr, auch vom Handy aus
@@ -63,6 +65,7 @@ Danach gehen Updates kabellos über die App.
 | Tiefschlaf ein und aus | BOOT-Taste 3 Sekunden halten |
 | Apps öffnen | auf dem Zifferblatt zur Seite wischen |
 | Apps wählen und ordnen | in der Handy-App auf der Seite **Apps** |
+| Dateien ansehen | an der Uhr **Dateien** oder **Mehr → Dateien ansehen**, in der App auf der Seite **Uhr** |
 | Zurück | nach rechts wischen |
 | Zum Zifferblatt | nach unten wischen |
 
@@ -79,7 +82,7 @@ Geschützt ist:
 - **Echte Uhr:** Die App prüft bei jeder Verbindung ein Geheimnis, das sie beim Koppeln bekommen hat. Stimmt es nicht, sendet sie nichts.
 - **Updates:** Die App lädt nur aus den Releases dieses Repositorys und nur mit passender Prüfsumme. Die Uhr installiert erst nach dem Antippen von **Installieren**.
 - **Dateiseite:** Passwort und Schutz gegen fremde Webseiten, bei jedem Öffnen neu.
-- **Sperre:** Mit einer PIN zeigt die gesperrte Uhr weder Namen noch Texte von Nachrichten. Nach fünf falschen Eingaben wartet sie immer länger, auch nach einem Neustart.
+- **Sperre:** Mit einer PIN zeigt die gesperrte Uhr weder Namen noch Texte von Nachrichten, auch keine Dateien. Nach fünf falschen Eingaben wartet sie immer länger, auch nach einem Neustart.
 
 Das solltest du wissen:
 - **Uhr verloren oder gestohlen:** Ohne PIN sieht jeder, der sie hat, Nachrichten und auch Codes aus Mitteilungen, solange dein Handy in der Nähe ist. Sperre sie in der App unter **Uhr → Sperre**; das wirkt nur, wenn die Uhr noch in Reichweite ist und sich meldet. Tippe sonst auf **Uhr entfernen**.
@@ -87,6 +90,7 @@ Das solltest du wissen:
 - **Sicherungsdatei:** Sie ist nicht verschlüsselt. Notizen, Antworten und eigene Bilder stehen lesbar darin, PIN und Kopplung nicht.
 - **Speicher:** Das WLAN-Passwort liegt unverschlüsselt in der Uhr, Kontakte und Notizen unverschlüsselt auf der SD-Karte.
 - **Dateiseite:** Sie nutzt HTTP. Wer im selben Netz ist, kann Dateien mitlesen. Nimm den Hotspot der Uhr oder ein Netz, dem du vertraust.
+- **Dateien in der App:** Dein gekoppeltes Handy sieht die SD-Karte auch bei gesperrter Uhr. Angesehenes bleibt im Zwischenspeicher der App, höchstens 500 MB.
 - **Firmware:** Die Uhr prüft keine Signatur. Installiere eigene `.bin`-Dateien nur, wenn du weisst, woher sie kommen.
 - **Koppeln:** Fragt Android dabei nicht nach dem Code, brich ab. Dann ist es vielleicht nicht deine Uhr.
 - **Andere Dienste:** Das Wetter kommt von open-meteo.com (Standort auf etwa einen Kilometer gerundet), die Karte von OpenStreetMap. Beide sehen, welche Gegend abgefragt wird. Termine gehen nur per Bluetooth an die Uhr.

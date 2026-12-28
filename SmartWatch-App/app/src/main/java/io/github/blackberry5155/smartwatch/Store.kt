@@ -27,13 +27,15 @@ class WatchApp(val id: String, val name: String, val about: String, val color: I
             WatchApp("snake", "Snake", "Spiel, mit Wischen gesteuert", 0x2E7D32, R.drawable.ic_app_snake),
             WatchApp("2048", "2048", "Zahlen zusammenschieben", 0xC46A1B, R.drawable.ic_app_merge),
             WatchApp("timers", "Timer", "Mehrere Timer mit Namen", 0x9A5B13, R.drawable.ic_app_timers),
+            WatchApp("files", "Dateien", "SD-Karte: Bilder, Texte und Musik", 0x3B6EA8, R.drawable.ic_app_files),
             WatchApp("more", "Mehr", "Koppeln, Akku, Update und Version", 0x0F8B8D, R.drawable.ic_app_more),
             WatchApp("settings", "Optionen", "Einstellungen der Uhr", 0x5A5A62, R.drawable.ic_settings)
         )
         /** Was die Uhr am Anfang zeigt. */
-        val FIRST = listOf("messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "more", "settings")
-        /** Apps, die es erst ab [Look.FIRMWARE] gibt. */
-        val NEW = setOf("timers")
+        val FIRST = listOf("messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "files", "more", "settings")
+        /** Apps, die erst mit einer neueren Firmware kamen als [FIRMWARE]. */
+        val SINCE = mapOf("timers" to Look.FIRMWARE, "files" to WatchFiles.FIRMWARE)
+        fun fits(id: String, firmware: String?) = SINCE[id]?.let { firmware == null || firmware.isNotEmpty() && !Protocol.isNewer(it, firmware) } != false
         fun of(id: String) = ALL.firstOrNull { it.id == id }
 
         /** Neue Apps kommen vor „Mehr“ und „Optionen“, solange diese am Schluss stehen. */

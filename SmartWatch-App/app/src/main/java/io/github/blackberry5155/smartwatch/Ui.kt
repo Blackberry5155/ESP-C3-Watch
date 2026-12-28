@@ -48,7 +48,7 @@ private val Light = lightColorScheme(
 data class AppSwitch(val pkg: String, val name: String, val on: Boolean)
 class WatchPage(
     val watch: WatchState, val steps: List<Step>, val found: List<Found>?, val outbox: List<Outbox.Item>, val gadgetbridge: Boolean,
-    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit, val lock: LockPage = LockPage(), val goal: Int = 10000
+    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit, val lock: LockPage = LockPage(), val goal: Int = 10000, val files: FilesPage = FilesPage()
 )
 class UpdatePage(
     val watch: WatchState, val state: Firmware.State, val releases: Result<List<Firmware.Release>>?,
@@ -81,11 +81,11 @@ fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: Setting
         }
     ) { space ->
         key(tab) {
-            when (tab) {
+            if (tab == Tab.WATCH && watch.files.state.shown) Files(watch.files, space) else when (tab) {
                 Tab.APPS -> Store(look, space) { tab = Tab.UPDATE }
                 Tab.LOOK -> Customize(look, space) { tab = Tab.UPDATE }      // die Vorschau bleibt beim Scrollen stehen
                 else -> Column(Modifier.padding(space).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    when (tab) { Tab.WATCH -> Watch(watch) { tab = Tab.SETTINGS }; Tab.UPDATE -> Update(update); else -> Settings(settings) }
+                    when (tab) { Tab.WATCH -> Watch(watch, { tab = Tab.UPDATE }) { tab = Tab.SETTINGS }; Tab.UPDATE -> Update(update); else -> Settings(settings) }
                 }
             }
         }
@@ -103,7 +103,7 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
 @Composable internal fun Big(text: String, enabled: Boolean = true, click: () -> Unit) = Button(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
 @Composable internal fun Second(text: String, enabled: Boolean = true, click: () -> Unit) = FilledTonalButton(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
 
-@Composable private fun Watch(p: WatchPage, openSettings: () -> Unit) {
+@Composable private fun Watch(p: WatchPage, openUpdate: () -> Unit, openSettings: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     if (p.watch.address == null) return Search(p)
     if (p.watch.trust != Trust.OK) Pairing(p)
@@ -127,6 +127,7 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
         Big("Freigaben öffnen", click = openSettings)
     }
     if (p.watch.new && p.watch.trust == Trust.OK) Lock(p.lock, p.watch.awake)
+    if (p.watch.trust == Trust.OK) FilesCard(p.files, p.watch, openUpdate)
     StepsCard(p.watch.steps, p.goal)
     BatteryCard(p.watch.charges)
     Card {

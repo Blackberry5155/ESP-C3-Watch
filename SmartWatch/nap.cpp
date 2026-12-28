@@ -14,7 +14,7 @@ static uint32_t checkEvery() { return quietTime() ? CHECK_QUIET : CHECK_EVERY; }
 
 static uint32_t quietFor()                        // 0 = nicht schlafen
 {
-    if (vibrating() || filesActive() || mapLoading() || backgroundBusy() || !bleIdle()) return 0;
+    if (vibrating() || filesActive() || mapLoading() || backgroundBusy() || transferBusy() || filesDecoding() || playerPlaying() || !bleIdle()) return 0;
     lvgl_port_lock(-1);
     uint32_t ms = uiQuietFor();
     lvgl_port_unlock();

@@ -176,7 +176,7 @@ class AndroidTest {
     private var lockPage: () -> LockPage = { LockPage() }
     private var backupPage: () -> BackupPage = { BackupPage() }
     private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle, phone: Firmware.State = Firmware.State.Idle,
-                     look: Customizer.State = Customizer.State(Look()), scale: Float = 1f, photo: Bitmap? = null, start: String = Firmware.MAIN, change: ((Look) -> Look) -> Unit = {}, then: () -> Unit = {}) {
+                     files: FilesPage = FilesPage(), look: Customizer.State = Customizer.State(Look()), scale: Float = 1f, photo: Bitmap? = null, start: String = Firmware.MAIN, change: ((Look) -> Look) -> Unit = {}, then: () -> Unit = {}) {
         fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
         val steps = listOf(s("Bluetooth", true), s("Zugriff auf Mitteilungen", ok, true), s("Bedienungshilfe", ok, true), s("Kontakte", true))
         val box = if (!ok) emptyList() else listOf(Outbox.Item(1, ChatApp.WHATSAPP, "Anna Müller", "Ich bin in zehn Minuten da, fangt schon mal an", 0, Outbox.Status.WAITING, "wartet: Handy entsperren"),
@@ -187,7 +187,7 @@ class AndroidTest {
             val branch = remember { mutableStateOf(start) }
             val density = androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, scale)) { SmartWatchTheme(dark) {
-                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}, lockPage()),
+                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}, lockPage(), files = files),
                     LookPage(watch, live?.let { Customizer.State(it.value, !watch.awake) } ?: look, emptyList(), { Pictures(app).bitmap(it) }, change, {}, {}, photo, {}, {}),
                     UpdatePage(watch, state, releases, branches, branch.value, { branch.value = it }, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
                     SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}, backupPage()), tab)
@@ -204,6 +204,22 @@ class AndroidTest {
     }
     private val connected get() = WatchState("a", true, 87, "2.0.0", (0L..6L).associate { LocalDate.now().minusDays(it).format(DateTimeFormatter.BASIC_ISO_DATE) to (4200 + it.toInt() * 1337 % 7000) })
     @Test fun uhr() { page("uhr", 0, true, connected, true); compose.onNodeWithText("Uhr suchen").assertIsDisplayed() }
+    @Test fun dateien() {
+        val new = connected.copy(firmware = "2.8.0")
+        val list = listOf(WatchFile("/Musik", true), WatchFile("/Ferien am Meer.jpg", false, 3_456_789, 0x5C9C0000), WatchFile("/Lied.mp3", false, 4_200_000), WatchFile("/notiz.txt", false, 812))
+        val state = WatchFiles.State(true, "/", list, work = WatchFiles.Work("Wird geladen", "Lied.mp3", 0.42f))
+        page("dateien", 0, true, new, true, files = FilesPage(state, Player.State("Sommer", true)))
+        compose.onNodeWithText("Musik").assertIsDisplayed(); compose.onNodeWithText("3,4 MB, 28.04.2026").assertIsDisplayed(); compose.onNodeWithText("Wird geladen, 42 %").assertIsDisplayed()
+        compose.onNodeWithText("Datei vom Handy hierher laden").assertIsNotEnabled()
+    }
+    @Test fun dateiBild() {
+        val f = WatchFile("/bilder/d0000001.565", false, 411640)
+        page("datei", 0, false, connected.copy(firmware = "2.8.0"), true, files = FilesPage(WatchFiles.State(true, "/bilder", listOf(f), file = f, look = WatchFiles.Look.Picture(Pictures(app).bitmap("d0000001")!!))))
+        compose.onNodeWithContentDescription("Bild d0000001.565").assertIsDisplayed()
+        compose.onNode(androidx.compose.ui.test.hasScrollToIndexAction()).performScrollToNode(hasText("Löschen")); compose.onNodeWithText("Löschen").performClick(); compose.onNodeWithText("Datei löschen?").assertExists()
+    }
+    @Test fun dateienFehler() { page("dateienFehler", 0, true, connected.copy(firmware = "2.8.0"), true, files = FilesPage(WatchFiles.State(true, "/x", error = "Den Ordner gibt es nicht."))); compose.onNodeWithText("Nochmal versuchen").assertIsEnabled() }
+    @Test fun dateienAlt() { page("dateienAlt", 0, true, connected.copy(firmware = "2.7.5"), true); compose.onNodeWithText("SD-Karte öffnen").assertDoesNotExist(); compose.onNodeWithText("Die SD-Karte ansehen geht ab Firmware 2.8.0.").assertExists() }
     @Test fun schlaf() { page("schlaf", 0, true, connected.copy(connected = false, asleep = true), true); compose.onNodeWithText("Uhr schläft").assertIsDisplayed(); compose.onNodeWithText("Uhr suchen").assertDoesNotExist() }
     @Test fun koppeln() { page("koppeln", 0, true, connected.copy(connected = false, trust = Trust.PAIR), true); compose.onNodeWithText("Koppeln").assertIsEnabled() }
     @Test fun fremd() { page("fremd", 0, false, connected.copy(connected = false, trust = Trust.LOST), true); compose.onNodeWithText("Neu koppeln").assertIsEnabled() }
@@ -293,7 +309,7 @@ class AndroidTest {
         compose.onNodeWithContentDescription("Musik entfernen").performScrollTo().performClick(); assertFalse("music" in look().apps)
         compose.onNodeWithContentDescription("Mehr entfernen").assertDoesNotExist()
         compose.onNodeWithContentDescription("Würfel hinzufügen").performScrollTo().performClick()
-        assertEquals(listOf("messages", "ai", "nav", "speed", "timer", "timers", "alarm", "light", "dice", "more", "settings"), look().apps)
+        assertEquals(listOf("messages", "ai", "nav", "speed", "timer", "timers", "alarm", "light", "files", "dice", "more", "settings"), look().apps)
         // Ziehen: Gemini zwei Plätze nach unten, dann ganz nach oben hinaus
         fun drag(app: String, rows: Float) { compose.onNodeWithContentDescription("$app verschieben").performScrollTo().performTouchInput { down(center); val d = 64 * density * rows; repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(0f, d / 20 + if (it == 0) (if (d > 0) 1 else -1) * viewConfiguration.touchSlop else 0f)) }; up() }; compose.waitForIdle() }
         drag("Gemini", 2f); assertEquals(listOf("messages", "nav", "speed", "ai", "timer"), look().apps.take(5))

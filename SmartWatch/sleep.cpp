@@ -225,6 +225,7 @@ void sleepNow(void (*screenPower)(bool))
     screenPower(false);
     step = 2;
     stepsSleep();
+    playerEnd();                                  // vor der SD-Karte
     step = 3;
     wantVibration = settings.vibration;
     netEnable(false);

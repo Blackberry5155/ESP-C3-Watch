@@ -26,6 +26,7 @@ bool uiInCall();                                  // es klingelt oder die Anrufa
 bool uiRinging();                                 // ein Anruf klingelt gerade
 bool uiOnClock();                                 // das Zifferblatt ist die aktuelle Seite
 void uiOpenApps();
+void uiOpenMusic();
 void uiRebuildTool();                             // die offene App neu aufbauen; nicht aus ihren eigenen Ereignissen
 
 // Eine App, die erst beim Öffnen aufgebaut wird. Alles ausser open darf nullptr sein
@@ -40,7 +41,7 @@ struct Tool {
 };
 extern const Tool TOOLS[];                        // tools.cpp
 extern const int TOOL_COUNT;
-extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL;
+extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL;
 
 // Wecker (alarm.cpp)
 void alarmTick();                                 // aus tick()

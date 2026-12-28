@@ -44,6 +44,7 @@ bool micStart()
         { 0x06, 0x04 }, { 0x4B, 0x0F }, { 0x4C, 0x0F },
         { 0x00, 0x71 }, { 0x00, 0x41 },           // los
     };
+    playerSilence();                              // Musik benutzt dieselben Leitungen
     pmuRailOn(1);                                 // A3V3
     if (!findAdc()) { Serial.println("Mikrofon: ES7210 antwortet nicht"); return false; }
     i2s.setPins(41 /*BCLK*/, 45 /*WS*/, -1, 42 /*DIN*/, 16 /*MCLK*/);

@@ -36,7 +36,7 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 - **Ruhezeit** (Handy-App unter **Anpassen** oder an der Uhr unter **Einstellungen**, ab Firmware 2.6.0): Dann schaut sie nur alle 30 Minuten nach und vibriert nicht für Nachrichten. Wecker, Timer und Anrufe melden sich trotzdem.
 - **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 5 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 15 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
 - Navigationsansagen, Musikanzeige, Tempo und **Uhr suchen** gehen nur bei eingeschaltetem Display.
-- Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild ankommt, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
+- Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild oder eine Datei übertragen wird, Musik aus ihrem Lautsprecher läuft, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
 
 ### Tiefschlaf
 - **Einschlafen:** BOOT halten. Nach 1 Sekunde steht „Weiter halten“, nach 3 Sekunden „Tiefschlaf“: dann loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
@@ -72,6 +72,22 @@ In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken s
 | Snake, 2048 | mit Wischen gesteuert, **Beenden** führt zurück |
 
 Der Wecker braucht die Uhrzeit vom Handy: Nach leerem Akku muss sich die Uhr zuerst einmal verbinden.
+
+## Dateien und Musik
+Ab Firmware 2.8.0 und Handy-App 1.9.0. An der Uhr unter **Dateien** (vorher in der Handy-App auf der Seite **Apps** holen) oder **Mehr → Dateien ansehen**, in der Handy-App auf der Seite **Uhr**.
+
+| | An der Uhr | In der Handy-App |
+|---|---|---|
+| Bilder | JPG und PNG als Vorschau | alle Bilder, die Android kennt |
+| Texte | seitenweise | die ersten 200 KB |
+| Musik | MP3 und WAV aus dem Lautsprecher | alles, was Android abspielt |
+| Kopieren | **Aufs Handy kopieren** | in beide Richtungen, vom Handy höchstens 50 MB |
+| Löschen | mit Rückfrage, Ordner nur leer | mit Rückfrage, Ordner nur leer |
+
+- **Bluetooth-Kopfhörer:** Der Chip der Uhr kann nur Bluetooth Low Energy, Kopfhörer und Lautsprecher brauchen aber klassisches Bluetooth. Darum geht es über das Handy: an der Uhr eine Musikdatei öffnen und **Am Handy abspielen** wählen. Das Handy holt die Datei und spielt sie dort, wo es auch sonst Musik spielt.
+- **Dauer:** Ein Lied braucht einige Minuten, beim zweiten Mal startet es sofort. Bricht die Übertragung ab, geht sie später an derselben Stelle weiter.
+- **Ablage:** Kopierte Dateien liegen am Handy unter **Download/SmartWatch**.
+- Einstellungen und Kontakte der Uhr lassen sich hier nicht löschen.
 
 ## Anpassen
 In der Handy-App auf der Seite **Anpassen** (ab Firmware 2.3.0). Die Vorschau zeigt sofort, wie es aussieht. Schläft die Uhr, übernimmt sie die Änderungen bei der nächsten Verbindung.

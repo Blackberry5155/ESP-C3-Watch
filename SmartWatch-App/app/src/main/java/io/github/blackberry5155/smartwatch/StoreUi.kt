@@ -63,7 +63,7 @@ import kotlin.math.roundToInt
             Column(Modifier.weight(1f).onSizeChanged { height = it.height }.verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
                 Status(p)
                 when (part) {
-                    0 -> Apps(look.apps.filter { WatchApp.of(it) != null }, p.new, scroll, { height }) { edit -> p.change { it.copy(apps = edit(it.apps)) } }
+                    0 -> Apps(look.apps.filter { WatchApp.of(it) != null }, p.watch.firmware, scroll, { height }) { edit -> p.change { it.copy(apps = edit(it.apps)) } }
                     1 -> Alarms(look) { edit -> p.change { it.copy(alarms = edit(it.alarms)) } }
                     2 -> if (p.new) Timers(look) { edit -> p.change { it.copy(timers = edit(it.timers)) } }
                         else Card { Title("Timer"); Small("Timer mit Namen gehen ab Firmware ${Look.FIRMWARE}."); Big("Uhr aktualisieren", click = openUpdate) }
@@ -75,8 +75,8 @@ import kotlin.math.roundToInt
 }
 
 // ---------- Apps ----------
-@Composable private fun Apps(apps: List<String>, new: Boolean, scroll: ScrollState, viewport: () -> Int, change: ((List<String>) -> List<String>) -> Unit) {
-    val rest = WatchApp.ALL.filter { it.id !in apps && (new || it.id !in WatchApp.NEW) }
+@Composable private fun Apps(apps: List<String>, firmware: String?, scroll: ScrollState, viewport: () -> Int, change: ((List<String>) -> List<String>) -> Unit) {
+    val rest = WatchApp.ALL.filter { it.id !in apps && WatchApp.fits(it.id, firmware) }
     Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(vertical = 16.dp)) {
             Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp)) {

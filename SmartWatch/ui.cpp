@@ -537,6 +537,7 @@ void uiCall(const String &cmd, const String &who)
     ringing = cmd == "incoming";
     if (ringing && was && who == ringingWho) return;        // nach dem Verbinden meldet das Handy den Anruf noch einmal
     ringingWho = who;
+    if (cmd == "incoming" || cmd == "outgoing") playerPause(true);
     if (ringing) { vibrate(VIB_CALL); screenWanted = true; }   // nur ein Anruf schaltet das Display ein
     else if (was) vibrate(VIB_STOP);
     if (cmd == "incoming" || cmd == "outgoing") {
@@ -645,15 +646,49 @@ static void onZoom(lv_event_t *e)
 {
     state.mapZoom = constrain(state.mapZoom + (int)(intptr_t)lv_event_get_user_data(e), 12, 18);
 }
+// Seite Musik: steuert das Handy, oder den Lautsprecher der Uhr, solange dort etwas spielt
+static lv_obj_t *musicBar, *musicVolume, *musicEnd;
+static bool onWatch = false;                      // die Seite zeigt gerade die Musik der Uhr
 void uiMusicChanged()
 {
-    lv_label_set_text(musicTrack, state.track.length() ? state.track.c_str() : "Titel erscheint beim nächsten Titelwechsel");
-    lv_label_set_text(musicArtist, state.artist.c_str());
+    if (onWatch) return;
+    setText(musicTrack, state.track.length() ? state.track.c_str() : "Titel erscheint beim nächsten Titelwechsel");
+    setText(musicArtist, state.artist.c_str());
 }
+static void updateMusic()                         // aus tick()
+{
+    const String error = playerError();
+    if (error.length() && !ringing) uiAlert("Musik", error);
+    if (onWatch != playerActive()) {
+        onWatch = !onWatch;
+        for (lv_obj_t *o : { musicBar, musicVolume, musicEnd })
+            if (onWatch) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        uiMusicChanged();
+    }
+    static bool fast = false;                     // dunkel genügt sonst der langsamste Takt
+    const bool playing = !screenOn && playerPlaying();
+    if (playing != fast) { fast = playing; if (!screenOn) setCpuFrequencyMhz(playing ? 160 : 80); }
+    if (!onWatch || !screenOn || current != T_MUSIC) return;
+    setText(musicTrack, playerTitle().c_str());
+    char text[48];
+    snprintf(text, sizeof(text), "%s%d:%02d", playerPlaying() ? "Lautsprecher der Uhr, " : "Pause, ", playerSeconds() / 60, playerSeconds() % 60);
+    setText(musicArtist, text);
+    lv_bar_set_value(musicBar, playerPercent(), LV_ANIM_OFF);
+    snprintf(text, sizeof(text), "Lautstärke %d %%", settings.volume);
+    setText(musicVolume, text);
+}
+void uiOpenMusic() { closeOverlay(); showPage(T_MUSIC); }
 void uiWeatherChanged() { setText(lblWeather, state.weather.c_str()); uiToolChanged(); }
 static void onMusic(lv_event_t *e)
 {
     const char *n = (const char *)lv_event_get_user_data(e);
+    if (playerActive()) {
+        if (!strcmp(n, "playpause")) playerPause(playerPlaying());
+        else if (!strcmp(n, "next")) playerSkip(1);
+        else if (!strcmp(n, "previous")) playerSkip(-1);
+        else { settings.volume = constrain(settings.volume + (strcmp(n, "volumeup") ? -10 : 10), 0, 100); uiOwnSettingChanged(); }
+        return;
+    }
     bleSend(String("{\"t\":\"music\",\"n\":\"") + n + "\"}");
 }
 
@@ -1229,7 +1264,7 @@ static void sleepMode(bool sleep)
     }
     lv_timer_set_period(tickTimer, sleep ? 50 : 100);             // dunkel: BOOT soll sofort wirken; meistens schläft die Uhr ohnehin
     if (sleep) {
-        setCpuFrequencyMhz(80);                                       // WLAN schaltet tick() aus
+        setCpuFrequencyMhz(playerPlaying() ? 160 : 80);               // WLAN schaltet tick() aus
     } else {
         applyPower();
     }
@@ -1423,12 +1458,13 @@ static const App APPS[] = {
     { "weather", T_TOOL, "Wetter", nullptr, 0x2C8FD6 },                      { "calendar", T_TOOL, "Kalender", "31", 0xB5394E },
     { "camera", T_TOOL, "Kamera", nullptr, 0x4B5563 },                       { "dice", T_TOOL, "Würfel", nullptr, 0x7A4BB0 },
     { "snake", T_TOOL, "Snake", nullptr, 0x2E7D32 },                         { "2048", T_TOOL, "2048", "2k", 0xC46A1B },
-    { "timers", T_TOOL, "Timer", LV_SYMBOL_LOOP, 0x9A5B13 },
+    { "timers", T_TOOL, "Timer", LV_SYMBOL_LOOP, 0x9A5B13 },                 { "files", T_TOOL, "Dateien", LV_SYMBOL_DIRECTORY, 0x3B6EA8 },
 };
 static const Tool *findTool(const char *id)
 {
     if (!strcmp(id, ALARM_TOOL.id)) return &ALARM_TOOL;
     if (!strcmp(id, TIMERS_TOOL.id)) return &TIMERS_TOOL;
+    if (!strcmp(id, FILES_TOOL.id)) return &FILES_TOOL;
     if (!strcmp(id, SNAKE_TOOL.id)) return &SNAKE_TOOL;
     if (!strcmp(id, MERGE_TOOL.id)) return &MERGE_TOOL;
     for (int i = 0; i < TOOL_COUNT; i++) if (!strcmp(id, TOOLS[i].id)) return &TOOLS[i];
@@ -1592,6 +1628,7 @@ static void tick(lv_timer_t *)
     updateRecorder();
     updatePairing();
     updateTopBar();
+    updateMusic();
     int timeout = settings.saver ? min(settings.timeout, 10) : settings.timeout;
     if (backgroundBusy()) uiWake();
     if (otaOverlay) {                                       // Update-Modus: wach bleiben
@@ -1624,7 +1661,7 @@ static void tick(lv_timer_t *)
         if (hold) lv_obj_clear_flag(holdHint, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(holdHint, LV_OBJ_FLAG_HIDDEN);
     }
     alarmTick();
-    if (alarmRinging()) uiWake();
+    if (alarmRinging()) { uiWake(); playerPause(true); }        // sonst überhört man, dass sie vibriert
     if (screenWanted && !screenOn) toggle = true;
     screenWanted = false;
     if (sleepAt) { toggle = false; uiWake(); }
@@ -1778,9 +1815,15 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     button(r, LV_SYMBOL_PREV, onMusic, (void *)"previous", 100);
     button(r, LV_SYMBOL_PLAY LV_SYMBOL_PAUSE, onMusic, (void *)"playpause", 100, 0x1F5FAF);
     button(r, LV_SYMBOL_NEXT, onMusic, (void *)"next", 100);
+    musicBar = lv_bar_create(p);
+    lv_obj_set_size(musicBar, 320, 8);
     r = row(p);
     button(r, LV_SYMBOL_VOLUME_MID, onMusic, (void *)"volumedown", 150);
     button(r, LV_SYMBOL_VOLUME_MAX, onMusic, (void *)"volumeup", 150);
+    musicVolume = label(p, "", &font_de_20, 0xBBBBBB);
+    musicEnd = button(p, "Beenden", [](lv_event_t *) { playerStop(); }, nullptr, 320);
+    for (lv_obj_t *o : { musicBar, musicVolume, musicEnd }) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    button(p, LV_SYMBOL_DIRECTORY " Musik auf der SD-Karte", [](lv_event_t *) { openTool(&FILES_TOOL); }, nullptr, 340);
 
     p = page(tiles[T_TIMER], "Stoppuhr");
     swLabel = label(p, "", &font_de_28);
@@ -1795,6 +1838,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     wifiLabel = wrapped(p, "", &font_de_20, 0xBBBBBB);
     button(p, LV_SYMBOL_BLUETOOTH " Handy koppeln", onPair, nullptr, 340);
     button(p, LV_SYMBOL_WIFI " WLAN verbinden", onWifi, nullptr, 340);
+    button(p, LV_SYMBOL_DIRECTORY " Dateien ansehen", [](lv_event_t *) { openTool(&FILES_TOOL); }, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über WLAN", onFiles, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über Hotspot", onFiles, (void *)1, 340);
     button(p, LV_SYMBOL_CALL " Handy klingeln lassen", onFindPhone, (void *)1, 340);

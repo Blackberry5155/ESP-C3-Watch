@@ -12,8 +12,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Bluetooth-Verbindung zur Uhr. Verbindet sich nach jeder Trennung von selbst wieder.
@@ -39,6 +42,7 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
     private val outgoing = Channel<String>(Channel.UNLIMITED)
     private val received = ByteArrayOutputStream()
     @Volatile private var control: ((String) -> Unit)? = null
+    @Volatile private var pieces: ((ByteArray) -> Unit)? = null           // Teile einer Datei von der Uhr
     @Volatile var ready = false; private set
     @Volatile private var greeting: CompletableDeferred<Unit>? = null      // die Uhr hat sich gemeldet
     private var direct = false                   // sucht gerade mit voller Kraft statt nebenbei
@@ -281,21 +285,29 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         }
     }
 
-    private val bulk = Mutex()                   // Firmware und Bilder benutzen denselben Weg
+    private val bulk = Mutex()                   // Firmware, Bilder und Dateien benutzen denselben Weg
+    private val urgent = AtomicInteger()         // so viele warten, bis eine Datei von der Uhr Platz macht
     private class Bulk(val answers: Channel<String>, val command: suspend (String) -> Unit, val push: suspend (ByteArray, (Float) -> Unit) -> Unit)
-    private suspend fun <T> transfer(what: String, work: suspend Bulk.() -> T): T = bulk.withLock {
+    private suspend fun <T> transfer(what: String, patient: Boolean = false, work: suspend Bulk.() -> T): T {
+        if (patient) bulk.lock()
+        else { urgent.incrementAndGet(); try { bulk.lock() } finally { urgent.decrementAndGet() } }
+        try { return exchange(what, work) } finally { bulk.unlock() }
+    }
+    private suspend fun <T> exchange(what: String, work: suspend Bulk.() -> T): T {
         val service = gatt?.getService(OTA) ?: error("Die Uhr ist nicht verbunden.")
         val ctrl = service.getCharacteristic(OTA_CTRL)
         val data = service.getCharacteristic(OTA_DATA)
         val answers = Channel<String>(Channel.UNLIMITED)
         control = { answers.trySend(it) }
+        // Ein angefangenes Schreiben immer abwarten, auch beim Abbrechen: Sonst stolpert der nächste Auftrag darüber
+        suspend fun put(c: BluetoothGattCharacteristic, bytes: ByteArray, type: Int) { if (!withContext(NonCancellable) { write(c, bytes, type) }) error(BROKEN) }
         try {
             if (!listen(ctrl)) {
                 Log.add("$what: Anmeldung abgelehnt, noch ein Versuch")
                 delay(1000)
                 if (!listen(ctrl)) error("Die Uhr nimmt das nicht an. $RETRY (1)")
             }
-            Bulk(answers, { if (!write(ctrl, it.toByteArray(), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) error(BROKEN) }) { bytes, progress ->
+            return Bulk(answers, { put(ctrl, it.toByteArray(), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) }) { bytes, progress ->
                 fast(true)
                 val chunk = minOf(mtu - 3, 244)
                 var sent = 0
@@ -304,7 +316,7 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
                     val stop = minOf(sent + (4096 + chunk - 1) / chunk * chunk, bytes.size)
                     while (sent < stop) {
                         val end = minOf(sent + chunk, stop)
-                        if (!write(data, bytes.copyOfRange(sent, end), BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)) error(BROKEN)
+                        put(data, bytes.copyOfRange(sent, end), BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
                         sent = end
                     }
                     val answer = withTimeoutOrNull(20_000) { answers.receive() } ?: error("Die Uhr antwortet nicht mehr.")
@@ -314,9 +326,75 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
             }.work()
         } finally {
             control = null
+            pieces = null
             fast(false)
         }
     }
+
+    /** Bricht an der Uhr ab, wenn [work] nicht bis ans Ende kommt. */
+    private suspend fun <T> Bulk.orStop(work: suspend () -> T): T = try { work() } catch (e: Throwable) {
+        withContext(NonCancellable) { runCatching { command("STOP") } }
+        throw e
+    }
+    /**
+     * Holt Daten von der Uhr, Gegenstück: transfer.cpp. [store] bekommt jedes Stück mit seiner Stelle.
+     * false: Etwas anderes hat Vorrang, danach ab der erreichten Stelle weitermachen.
+     */
+    private suspend fun Bulk.fetch(from: Long, whole: Boolean, request: (Long) -> String, store: (Long, ByteArray) -> Unit, progress: (Long, Long) -> Unit): Boolean = orStop {
+        val stream = Channel<Any>(Channel.UNLIMITED)     // Antworten und Daten in der Reihenfolge, in der sie kommen
+        pieces = { stream.trySend(it) }
+        control = { stream.trySend(it) }
+        fast(true)
+        var at = from
+        var total = -1L                          // -1: Die Uhr hat noch nicht zugesagt. Was vorher kommt, gehört zum letzten Auftrag
+        var told = from
+        var tries = 0
+        suspend fun ask() { if (whole) at = 0; total = -1; told = at; command(request(at)) }
+        ask()
+        while (true) {
+            val next = withTimeoutOrNull(8_000) { stream.receive() }
+            when {
+                next is String && next.startsWith("SIZE ") -> { total = next.drop(5).toLong(); if (at > total) error("Die Datei hat sich geändert.") }
+                next is String && next.startsWith("ERR ") -> error(next.drop(4).trimEnd('.') + ".")
+                next is ByteArray && total >= 0 -> {
+                    val place = ByteBuffer.wrap(next).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0x7FFFFFFF
+                    if (place == at) { store(at, next.copyOfRange(4, next.size)); at += next.size - 4; tries = 0 }
+                    else if (place > at) { if (++tries > 4) error("Die Übertragung ist gestört."); ask() }
+                }
+                next == null -> { if (++tries > 2) error("Die Uhr antwortet nicht mehr."); ask() }
+            }
+            if (total < 0) continue
+            if (at >= total) { command("ACK $total"); progress(total, total); return@orStop true }
+            if (at - told >= 16_384) {
+                command("ACK $at")
+                told = at
+                progress(at, total)
+                if (!whole && urgent.get() > 0) { command("STOP"); return@orStop false }
+            }
+        }
+        @Suppress("UNREACHABLE_CODE") true
+    }
+    private suspend fun Bulk.expect(wanted: String, seconds: Int) {
+        val answer = withTimeoutOrNull(seconds * 1000L) { answers.receive() } ?: error("Die Uhr antwortet nicht.")
+        if (answer != wanted) error(answer.removePrefix("ERR ").trimEnd('.') + ".")
+    }
+    suspend fun list(folder: String): String = transfer("Ordner") {
+        val all = ByteArrayOutputStream()
+        fetch(0, true, { "LIST $folder" }, { at, piece -> if (at == 0L) all.reset(); all.write(piece) }) { _, _ -> }
+        all.toString("UTF-8")
+    }
+    suspend fun get(path: String, from: Long, store: (ByteArray) -> Unit, progress: (Long, Long) -> Unit): Boolean =
+        transfer("Datei", true) { fetch(from, false, { "GET $it $path" }, { _, piece -> store(piece) }, progress) }
+    suspend fun put(path: String, bytes: ByteArray, progress: (Float) -> Unit) = transfer("Datei") {
+        orStop {
+            command("PUT ${bytes.size} $path")
+            expect("OK 0", 15)
+            push(bytes, progress)
+            command("END")
+            expect("DONE", 30)
+        }
+    }
+    suspend fun delete(path: String) = transfer("Löschen") { command("DEL $path"); expect("DONE", 15) }
 
     /** Überträgt eine geprüfte Firmware. Gegenstück: ota.cpp */
     suspend fun update(image: ByteArray, waiting: () -> Unit, progress: (Float) -> Unit) = transfer("Update") {
@@ -382,7 +460,8 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
             if (g !== gatt) return                    // kommt erst nach listen(), also nur von der echten Uhr
             when (c.uuid) {
-                VOICE -> events.onVoice(value)
+                // Ton und Dateien teilen sich den Weg; bei Dateien ist das oberste Bit der Stelle gesetzt
+                VOICE -> if (value.size > 4 && value[3] < 0) pieces?.invoke(value) else events.onVoice(value)
                 OTA_CTRL -> control?.invoke(String(value))
                 TX -> for (b in value) {
                     if (b != '\n'.code.toByte()) { if (received.size() < 20_000) received.write(b.toInt()); continue }

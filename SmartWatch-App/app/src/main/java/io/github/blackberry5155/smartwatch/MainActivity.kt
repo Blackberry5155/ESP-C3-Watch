@@ -46,6 +46,13 @@ class MainActivity : ComponentActivity() {
             contentResolver.openInputStream(uri)?.use { it.readNBytes(32 * 1024 * 1024) } ?: throw Problem("Die Datei lässt sich nicht lesen.")
         }
     }
+    private val upload = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) Hub.files.upload(displayName(uri) ?: "Datei") {
+            val data = contentResolver.openInputStream(uri)?.use { it.readNBytes(WatchFiles.MAX_UPLOAD + 1) } ?: throw Problem("Die Datei lässt sich nicht lesen.")
+            if (data.size > WatchFiles.MAX_UPLOAD) throw Problem("Die Datei ist zu gross für Bluetooth. Nimm dafür die SD-Karte heraus.")
+            data
+        }
+    }
     private var backup by mutableStateOf<Backup.Content?>(null)
     private var saving by mutableStateOf(false)
     private val saveBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -117,6 +124,8 @@ class MainActivity : ComponentActivity() {
             val firmware by Firmware.state.collectAsState()
             val look by Hub.custom.state.collectAsState()
             val lock by Hub.lock.state.collectAsState()
+            val files by Hub.files.state.collectAsState()
+            val music by Hub.player.state.collectAsState()
             val update by AppUpdate.state.collectAsState()
             var releases by remember { mutableStateOf<Result<Firmware.Releases>?>(null) }
             val scope = rememberCoroutineScope()
@@ -132,7 +141,8 @@ class MainActivity : ComponentActivity() {
             SmartWatchTheme {
                 Main(
                     WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove, Hub::pairAgain,
-                        LockPage(lock, look.look?.lockWake == true, Hub.lock::setPin, Hub.lock::removePin, Hub.lock::setLost) { on -> Hub.custom.change { it.copy(lockWake = on) } }, look.look?.goal ?: 10000),
+                        LockPage(lock, look.look?.lockWake == true, Hub.lock::setPin, Hub.lock::removePin, Hub.lock::setLost) { on -> Hub.custom.change { it.copy(lockWake = on) } }, look.look?.goal ?: 10000,
+                        FilesPage(files, music, { upload.launch(arrayOf("*/*")) }, Hub.player::toggle, Hub.player::stop, Hub.files)),
                     LookPage(watch, look, ownPictures, { withContext(Dispatchers.IO) { Hub.pictures.bitmap(it) } }, Hub.custom::change,
                         { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, ::removePicture, photo, ::crop, { photo = null }),
                     UpdatePage(watch, firmware, releases?.map { it.watch }, releases?.getOrNull()?.branches.orEmpty(), branch,
@@ -215,8 +225,8 @@ class MainActivity : ComponentActivity() {
     }
     private fun pick(address: String) { stopSearch(); Hub.pair(address) }
 
-    private fun fileName(uri: Uri) = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-        ?.use { if (it.moveToFirst()) it.getString(0) else null }.let { Protocol.watchName(it).ifEmpty { "Eigene Datei" }.take(40) }
+    private fun displayName(uri: Uri) = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    private fun fileName(uri: Uri) = displayName(uri).let { Protocol.watchName(it).ifEmpty { "Eigene Datei" }.take(40) }
     private fun shareLog() = startActivity(Intent.createChooser(
         Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "SmartWatch-App ${BuildConfig.VERSION_NAME}\n" + Log.text()), "Protokoll teilen"))
 

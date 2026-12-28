@@ -16,6 +16,7 @@ static const struct { const char *name; int Settings::*value; int lo, hi; } NUMB
     { "brightness", &Settings::brightness, 10, 100 }, { "timeout", &Settings::timeout, 10, 300 }, { "goal", &Settings::goal, 1000, 30000 },
     { "face", &Settings::face, 0, FACE_COUNT - 1 }, { "dim", &Settings::dim, 0, 80 },
     { "quietFrom", &Settings::quietFrom, 0, 1439 }, { "quietTo", &Settings::quietTo, 0, 1439 }, { "custom", &Settings::custom, 0, (int)MAX_FACES - 1 },
+    { "volume", &Settings::volume, 0, 100 },
 };
 static const struct { const char *name; uint32_t Settings::*value; } COLORS[] = {
     { "hands", &Settings::hands }, { "rings", &Settings::rings }, { "text", &Settings::text },

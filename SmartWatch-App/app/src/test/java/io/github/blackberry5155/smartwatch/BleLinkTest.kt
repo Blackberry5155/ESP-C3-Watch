@@ -30,14 +30,55 @@ class BleLinkTest {
         val links = CopyOnWriteArrayList<Triple<BluetoothGatt, BluetoothGattCallback, Boolean>>()
         val closed = CopyOnWriteArrayList<BluetoothGatt>()
         val told = CopyOnWriteArrayList<String>()
+        val orders = CopyOnWriteArrayList<String>()
         lateinit var handler: Handler
         var subscribed = false                   // die Uhr meldet nur Änderungen
         var sleeping = false
         var mute = false
-        fun reset() { links.clear(); closed.clear(); told.clear(); subscribed = false; sleeping = false; mute = false }
+        fun reset() { links.clear(); closed.clear(); told.clear(); orders.clear(); subscribed = false; sleeping = false; mute = false; card.clear(); lose = 0 }
         val service = BluetoothGattService(BleLink.UART, 0).apply {
             for (n in listOf(2, 3)) addCharacteristic(BluetoothGattCharacteristic(UUID.fromString("6e40000$n-b5a3-f393-e0a9-e50e24dcca9e"), 0, 0)
                 .apply { addDescriptor(BluetoothGattDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"), 0)) })
+        }
+        private fun part(n: Int) = BluetoothGattCharacteristic(UUID.fromString("7a1e000$n-5b0e-4c2a-9c3f-2f6b1d9e4a10"), 0, 0).apply { addDescriptor(BluetoothGattDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"), 0)) }
+        val voice = part(4)
+        val control = part(2)
+        val bulk = BluetoothGattService(UUID.fromString("7a1e0001-5b0e-4c2a-9c3f-2f6b1d9e4a10"), 0).apply { addCharacteristic(control); addCharacteristic(part(3)) }
+        init { service.addCharacteristic(voice) }
+        // Die SD-Karte, Gegenstück: transfer.cpp
+        val card = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+        var lose = 0                             // das wievielte Datenpaket verloren geht
+        private var sending: ByteArray? = null
+        private var at = 0
+        private var acked = 0
+        private var name = ""
+        private var got = java.io.ByteArrayOutputStream()
+        private var size = -1
+        private var stored = 0
+        fun answer(g: BluetoothGatt, text: String) = callback(g) { onCharacteristicChanged(g, control, text.toByteArray()) }
+        fun write(g: BluetoothGatt, c: BluetoothGattCharacteristic, bytes: ByteArray) {
+            if (c.uuid != control.uuid) {
+                got.write(bytes)
+                if (got.size() - stored >= 4096 || got.size() == size) { stored = got.size(); answer(g, "OK $stored") }
+                return
+            }
+            val p = String(bytes).split(' ', limit = 3)
+            when (p[0]) {
+                "LIST" -> { sending = card.keys.sorted().joinToString("") { "F\t${card[it]!!.size}\t0\t${it.drop(1)}\n" }.toByteArray(); at = 0; acked = 0; answer(g, "SIZE ${sending!!.size}") }
+                "GET" -> card[p[2]].let { if (it == null) answer(g, "ERR Die Datei gibt es nicht mehr") else { sending = it; at = p[1].toInt(); acked = at; answer(g, "SIZE ${it.size}") } }
+                "ACK" -> acked = p[1].toInt()
+                "STOP" -> { sending = null; size = -1 }
+                "PUT" -> { got.reset(); stored = 0; size = p[1].toInt(); name = p[2]; answer(g, "OK 0") }
+                "END" -> { card[name] = got.toByteArray(); answer(g, "DONE") }
+                "DEL" -> answer(g, if (card.remove(p[1]) == null) "ERR Die Datei gibt es nicht mehr" else "DONE")
+            }
+            val all = sending ?: return
+            while (at < all.size && at < acked + 48 * 1024) {
+                val n = minOf(240, all.size - at)
+                val packet = java.nio.ByteBuffer.allocate(4 + n).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(at or Int.MIN_VALUE).put(all, at, n).array()
+                if (--lose != 0) callback(g) { onCharacteristicChanged(g, voice, packet) }
+                at += n
+            }
         }
         fun callback(g: BluetoothGatt, what: BluetoothGattCallback.() -> Unit) { links.firstOrNull { it.first === g }?.let { l -> handler.post { l.second.what() } } }
         fun say(g: BluetoothGatt, line: String) = callback(g) { onCharacteristicChanged(g, service.characteristics[1], "$line\r\n".toByteArray()) }
@@ -62,18 +103,21 @@ class BleLinkTest {
         @Implementation fun requestConnectionPriority(p: Int) = true
         @Implementation fun requestMtu(n: Int): Boolean { Watch.callback(me) { onMtuChanged(me, n, 0) }; return true }
         @Implementation fun discoverServices(): Boolean { Watch.callback(me) { onServicesDiscovered(me, 0) }; return true }
-        @Implementation fun getService(id: UUID) = if (id == BleLink.UART) Watch.service else null
+        @Implementation fun getService(id: UUID) = if (id == BleLink.UART) Watch.service else if (id == Watch.bulk.uuid) Watch.bulk else null
         @Implementation fun setCharacteristicNotification(c: BluetoothGattCharacteristic, on: Boolean) = true
         @Implementation fun writeDescriptor(d: BluetoothGattDescriptor, value: ByteArray): Int {
             val on = value[0].toInt() == 1
             Watch.callback(me) { onDescriptorWrite(me, d, 0) }
+            if (d.characteristic !== Watch.service.characteristics[1]) return 0
             if (on && !Watch.subscribed && !Watch.mute) Watch.greet(me)
             Watch.subscribed = on
             return 0
         }
         @Implementation fun writeCharacteristic(c: BluetoothGattCharacteristic, value: ByteArray, type: Int): Int {
-            Watch.told += String(value)
+            val mine = c.uuid.toString().startsWith("6e40")
+            if (mine) Watch.told += String(value) else if (c.uuid == Watch.control.uuid) Watch.orders += String(value)
             Watch.callback(me) { onCharacteristicWrite(me, c, 0) }
+            if (!mine) Watch.write(me, c, value)
             return 0
         }
         @Implementation fun disconnect() {}
@@ -91,7 +135,7 @@ class BleLinkTest {
             override fun onReady() { events += "da" }
             override fun onLost() { events += "weg" }
             override fun onLine(line: String) { events += if ("sleep" in line) "kurz" else Regex("\"t\":\"(\\w+)").find(line)!!.groupValues[1] }
-            override fun onVoice(packet: ByteArray) {}
+            override fun onVoice(packet: ByteArray) { events += "ton" }
             override fun onTrust(trust: Trust) {}
         })
         ble.connect("AA:BB:CC:DD:EE:FF")
@@ -114,6 +158,66 @@ class BleLinkTest {
         ble.send(long)
         until { Watch.told.joinToString("") == long }
         assertTrue(Watch.told.all { it.length <= 244 })
+    }
+    private fun ready() { Watch.link(true); until { "ver" in events } }
+    private val song = ByteArray(200_000) { (it * 31 + it / 977).toByte() }
+    private suspend fun load(path: String, from: Int = 0): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        var last = 0L
+        while (!ble.get(path, from + out.size().toLong(), out::write) { have, all -> assertTrue(have >= last && all == song.size.toLong()); last = have }) Unit
+        return out.toByteArray()
+    }
+    @Test fun dateien() = runBlocking {
+        ready()
+        Watch.card["/a.mp3"] = song; Watch.card["/über uns.txt"] = "hallo".toByteArray(); Watch.card["/leer"] = ByteArray(0)
+        assertEquals("F\t200000\t0\ta.mp3\nF\t0\t0\tleer\nF\t5\t0\tüber uns.txt\n", ble.list("/"))
+        assertArrayEquals(song, load("/a.mp3"))
+        assertEquals("ACK 200000", Watch.orders.last())
+        assertArrayEquals("weiter, wo es aufhörte", song.copyOfRange(150_001, 200_000), load("/a.mp3", 150_001))
+        ble.get("/leer", 0, { fail("nichts zu lesen") }) { _, _ -> }
+        assertEquals("Die Datei gibt es nicht mehr.", runCatching { load("/weg") }.exceptionOrNull()!!.message)
+        ble.put("/neu.bin", song) {}
+        assertArrayEquals(song, Watch.card["/neu.bin"])
+        ble.put("/null", ByteArray(0)) {}; assertEquals(0, Watch.card["/null"]!!.size)
+        ble.delete("/neu.bin"); assertFalse(Watch.card.containsKey("/neu.bin"))
+        assertNotNull(runCatching { ble.delete("/neu.bin") }.exceptionOrNull())
+        Watch.callback(Watch.links.last().first) { onCharacteristicChanged(Watch.links.last().first, Watch.voice, byteArrayOf(1, 0, 0, 0, 5)) }
+        until { "ton" in events }
+    }
+    @Test fun verlorenesPaket() = runBlocking {
+        ready()
+        Watch.card["/a.mp3"] = song
+        Watch.lose = 100
+        assertArrayEquals(song, load("/a.mp3"))
+        assertEquals(2, Watch.orders.count { it.startsWith("GET ") })
+        Watch.lose = 1
+        assertEquals("F\t200000\t0\ta.mp3\n", ble.list("/"))       // das letzte Paket fehlt: nach 8 Sekunden nochmals
+    }
+    @Test fun ordnerHatVorrang() = runBlocking {
+        ready()
+        Watch.card["/a.mp3"] = song
+        var list = ""
+        val out = java.io.ByteArrayOutputStream()
+        var other: Job? = null
+        var parts = 1
+        while (!ble.get("/a.mp3", out.size().toLong(), { out.write(it); Thread.sleep(1); if (other == null) other = scope.launch { list = ble.list("/") } }) { _, _ -> }) parts++
+        other!!.join()
+        assertArrayEquals(song, out.toByteArray())
+        assertTrue(list.isNotEmpty()); assertEquals(2, parts)
+    }
+    @Test fun abbrechen() = runBlocking {
+        ready()
+        Watch.card["/a.mp3"] = song
+        val job = scope.launch { ble.get("/a.mp3", 0, { Thread.sleep(2) }) { _, _ -> } }
+        until { Watch.orders.any { it.startsWith("ACK") } }
+        job.cancelAndJoin()
+        assertEquals("STOP", Watch.orders.last())
+        assertArrayEquals(song, load("/a.mp3"))
+        // bricht die Verbindung ab, wartet niemand
+        val lost = scope.async { runCatching { ble.get("/a.mp3", 0, { Thread.sleep(2) }) { _, _ -> } }.exceptionOrNull()?.message }
+        until { Watch.orders.last().startsWith("ACK 1") }
+        Watch.link(false)
+        assertEquals("Die Verbindung zur Uhr ist abgebrochen.", withTimeout(5000) { lost.await() })
     }
     @Test fun schlafUndAufwachen() {
         Watch.sleeping = true

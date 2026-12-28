@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.7.5";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.8.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
@@ -57,9 +57,10 @@ struct Running { time_t end; int left; String name; };    // gestarteter Timer; 
 static const size_t MAX_ALARMS = 8, MAX_NOTES = 20, MAX_TIMERS = 8, MAX_FACES = 6, MAX_FACE = 600;      // MAX_FACE: Bytes
 // Kennungen der Apps, gleich in der Handy-App (Store.kt). "more" und "settings" bleiben immer: Dort koppelt man die Uhr
 static const char *const APP_IDS[] = { "messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "calc", "notes", "weather",
-                                       "calendar", "camera", "dice", "snake", "2048", "timers", "more", "settings" };
+                                       "calendar", "camera", "dice", "snake", "2048", "timers", "files", "more", "settings" };
 struct Settings {
     int brightness = 80, timeout = 30, goal = 10000;      // Prozent, Sekunden, Schritte am Tag
+    int volume = 60;                                      // Lautsprecher, Prozent (player.cpp)
     bool hour24 = true, mph = false, saver = false, wifi = true, popup = true, vibration = true;
     bool quiet = false, lockWake = false;                 // Ruhezeit; bei jedem Einschalten sperren (lock.cpp)
     int quietFrom = 22 * 60, quietTo = 7 * 60;            // Minuten seit Mitternacht
@@ -69,7 +70,7 @@ struct Settings {
     bool seconds = true, digital = true, steps = true, weather = true, battery = true, messages = true, date = true;
     String bg;                                            // Hintergrundbild (background.cpp), leer = keines
     std::vector<String> replies = { "Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später" };
-    std::vector<String> apps = { "messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "more", "settings" };   // in dieser Reihenfolge
+    std::vector<String> apps = { "messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "files", "more", "settings" };   // in dieser Reihenfolge
     std::vector<Alarm> alarms;
     std::vector<Note> notes;
     std::vector<Timer> timers = { { 9 * 60, "Pasta" }, { 45 * 60, "Wäsche" } };
@@ -96,6 +97,43 @@ bool backgroundData(const uint8_t *data, size_t length);
 bool backgroundBusy();
 void backgroundPoll();
 
+// Dateien auf der SD-Karte (transfer.cpp). Pfade beginnen mit "/"
+struct Folder {
+    struct Entry { uint32_t name, size, time; bool folder; };                 // time: Datum und Zeit wie auf der Karte (FAT)
+    std::vector<Entry> entries;                   // Ordner zuerst, dann nach Name
+    std::vector<char> names;                      // alle Namen am Stück, das schont den Speicher
+    bool more = false;                            // es gibt noch mehr, als hier Platz haben
+    const char *name(size_t i) const { return &names[entries[i].name]; }
+    bool read(const String &path);
+};
+bool pathOk(const String &path);
+String pathIn(const String &folder, const char *name);
+bool transferControl(const String &cmd);      // vom Handy, siehe ota.cpp
+bool transferData(const uint8_t *data, size_t length);
+void transferPoll();
+bool transferBusy();
+int  transferPercent(String &path);           // -1 = nichts unterwegs
+void fileDelete(const String &path);          // Datei oder leerer Ordner; geschieht in loop()
+bool fileDeleted(String &error);              // true = erledigt, error leer = gelöscht
+void filePhoneSays(const String &text);       // Antwort der Handy-App auf Abspielen oder Kopieren (files.cpp)
+bool filesDecoding();                         // ein Bild wird gerade gelesen
+
+// Musik aus dem Lautsprecher (player.cpp)
+bool playable(const char *name);
+void playerStart(const String &path);         // spielt ab hier den ganzen Ordner
+bool playerActive();                          // spielt oder macht Pause
+bool playerPlaying();
+void playerPause(bool on);
+void playerSkip(int by);                      // 1 = weiter, -1 = zurück
+void playerStop();
+void playerEnd();                             // wartet, bis es wirklich still ist
+void playerSilence();                         // Pause, und die Leitungen fürs Mikrofon freigeben
+void playerRelease(const String &path);       // aufhören, falls gerade diese Datei spielt
+int  playerSeconds();
+int  playerPercent();
+String playerTitle();
+String playerError();                         // leer = kein Fehler seit dem letzten Aufruf
+
 // Bluetooth (ble_link.cpp)
 bool bleBegin();                              // false = Bluetooth startet nicht
 void blePoll(void (*line)(const std::string &) = nullptr);   // Zeilen empfangen und senden; ohne line an gbHandleLine
@@ -103,7 +141,7 @@ bool bleEnd();                                // trennen und Funk ganz ausschalt
 void bleGoodbye();                            // nur noch trennen, vor einem Neustart
 bool bleIdle();                               // nichts mehr zu senden
 void bleHello();                              // meldet sich beim Handy noch einmal an, z. B. nach der kurzen Kontrolle
-void bleOtaReport(const String &s);
+bool bleOtaReport(const String &s);           // false = Puffer voll
 bool bleConnected();                          // verbunden, gekoppelt und verschlüsselt
 int  bleBonds();                              // Anzahl gekoppelter Geräte; -1 = Bluetooth ist aus
 void bleSetPairing(bool open);                // ein weiteres Gerät darf sich koppeln; das erste darf es immer
@@ -114,6 +152,7 @@ extern bool uiTest;                           // Testbetrieb (diag.cpp): nichts 
 void bleSend(const String &json);             // eine Zeile an das Handy
 uint32_t bleVoiceChunk();                     // so viele Bytes passen in ein Tonpaket
 void bleSendVoice(uint32_t offset, const uint8_t *data, size_t length);
+bool bleSendFile(uint32_t offset, const uint8_t *data, size_t length);     // false = Puffer voll, noch einmal versuchen
 extern bool bleShortVisit;                    // Kontrolle im Schlaf: das Handy soll nur Mitteilungen schicken
 
 // Protokoll (gadgetbridge.cpp)

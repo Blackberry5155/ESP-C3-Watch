@@ -61,6 +61,8 @@ object Hub : BleLink.Events {
     lateinit var custom: Customizer; private set
     lateinit var lock: WatchLock; private set
     lateinit var backup: Backup; private set
+    lateinit var player: Player; private set
+    lateinit var files: WatchFiles; private set
     private lateinit var battery: BatteryLog
     private lateinit var beacon: Beacon
     private var timer: Job? = null
@@ -89,6 +91,15 @@ object Hub : BleLink.Events {
             override suspend fun picture(id: String, pixels: ByteArray, progress: (Float) -> Unit) = withContext(Dispatchers.Default) { ble.picture(id, pixels, progress) }
         })
         lock = WatchLock(settings) { ble.ready && normal && ble.sendNow(it) }
+        player = Player(app)
+        files = WatchFiles(app, scope, object : WatchFiles.Link {
+            override val ready get() = ble.ready && normal
+            override suspend fun list(folder: String) = withContext(Dispatchers.Default) { ble.list(folder) }
+            override suspend fun get(path: String, from: Long, store: (ByteArray) -> Unit, progress: (Long, Long) -> Unit) = ble.get(path, from, store, progress)
+            override suspend fun put(path: String, bytes: ByteArray, progress: (Float) -> Unit) = withContext(Dispatchers.Default) { ble.put(path, bytes, progress) }
+            override suspend fun delete(path: String) = withContext(Dispatchers.Default) { ble.delete(path) }
+            override fun tell(text: String) = ble.send(Protocol.line("file", "msg" to text))
+        }, player)
         battery = BatteryLog(File(app.filesDir, "akku.txt"))
         backup = Backup(settings, pictures, custom, battery)
         watch.value = WatchState(settings.getString("address", null), steps = loadSteps(), charges = battery.all)
@@ -174,6 +185,7 @@ object Hub : BleLink.Events {
                 saved?.let { ble.send(Protocol.line("batteryAck", "at" to it)) }
             }
             "lock" -> lock.report(j)
+            "file" -> files.fromWatch(j.getString("do"), WatchFile(j.getString("p"), false, j.optLong("size", -1), j.optLong("time", -1)))
             "voice" -> assistant.voice(j.getLong("id"), j.getString("k") == "ask", j.optBoolean("new"), j.getInt("n"))
             "ask" -> assistant.ask(j.getLong("id"), j.getString("msg"), j.optBoolean("new"))
             "camera" -> {
