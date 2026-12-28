@@ -8,6 +8,7 @@ static const uint32_t HANGS = 30000, HANGS_SLEEP = 8000;                 // Mill
 static const uint32_t MARK = 0x4A46E201;
 RTC_NOINIT_ATTR static uint32_t hung;             // übersteht den Neustart
 static String text;
+static bool odd = false;
 
 void reportBegin()
 {
@@ -16,7 +17,8 @@ void reportBegin()
     int reason = esp_reset_reason();
     text = String("Start: ") + (reason < (int)(sizeof(NAMES) / sizeof(*NAMES)) ? String(NAMES[reason]) : String(reason));
     if (hung == MARK) text += ", Uhr hing";
-    if (sleepFailed()) text += ", statt Tiefschlaf";
+    String note = sleepNote(odd);
+    if (note.length()) text += ", " + note;
     hung = 0;
     if (esp_core_dump_image_check() != ESP_OK) return;
     esp_core_dump_summary_t *s = (esp_core_dump_summary_t *)calloc(1, sizeof(*s));
@@ -32,6 +34,13 @@ void reportBegin()
     esp_core_dump_image_erase();
 }
 
+static void showOdd()                             // nach einem ungewollten Start; mit PIN erst nach dem Entsperren
+{
+    if (!odd || lockActive()) return;
+    odd = false;
+    uiAlert("Start statt Schlaf", "Bitte abfotografieren:\n" + String(FW_VERSION) + " " + text.substring(0, 330));
+}
+
 void reportSend()
 {
     if (text.isEmpty()) return;
@@ -43,6 +52,7 @@ void reportWatch(bool screenOn)
 {
     static uint32_t since = 0;                    // im Schlaf läuft loop() nicht: erst ab dem Einschalten zählen
     uint32_t now = millis();
+    if (screenOn) showOdd();
     if (!screenOn || filesActive() || otaPercent() >= 0 || now - loopAt < 1000) { since = now; return; }
     if (now - since < (sleepWanted ? HANGS_SLEEP : HANGS)) return;
     hung = MARK;

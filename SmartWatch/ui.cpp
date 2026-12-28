@@ -1614,7 +1614,7 @@ static void tick(lv_timer_t *)
     screenWanted = false;
     if (sleepAt) { toggle = false; uiWake(); }
     if (announce && alarmRinging()) alarmSnooze();
-    if (announce) { sleepAt = millis() | 1; toggle = !screenOn; uiWake(); }
+    if (announce) { sleepAnnounced(); sleepAt = millis() | 1; toggle = !screenOn; uiWake(); }
     if (screenOn && (toggle || lv_disp_get_inactive_time(nullptr) > (uint32_t)timeout * 1000)) {
         if (aiPhase() == AI_RECORDING) aiCancel();                    // nicht im Dunkeln weiter aufnehmen
         if (toolVisible() && tool->dark) tool->dark();

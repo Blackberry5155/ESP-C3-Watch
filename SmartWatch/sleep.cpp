@@ -4,6 +4,7 @@
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
 #include <SD_MMC.h>
+#include <Preferences.h>
 #include "lvgl_v8_port.h"
 #include "app.h"
 
@@ -18,7 +19,7 @@ RTC_DATA_ATTR static uint16_t used = 0;
 RTC_DATA_ATTR static char stash[6000];            // Mitteilungen: Uhrzeit, Länge, Zeile vom Handy
 // Übersteht auch einen Neustart oder Absturz; nach dem Einschalten steht Zufälliges darin, darum die Kennzahlen
 enum : uint32_t { WANTED = 0x5C81AF01, ASLEEP = 0x5C81AF02 };
-RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration, planAlarm, planQuiet;       // planAlarm: Zeit des nächsten Weckers, 0 = keiner
+RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration, planAlarm, planQuiet, step, since;       // planAlarm: Zeit des nächsten Weckers, 0 = keiner
 struct Head { uint32_t at; uint16_t length; } __attribute__((packed));
 
 static void keep(const std::string &line)
@@ -54,6 +55,8 @@ void sleepShowMissed()
     settings = before;
 }
 
+// Für die Fehlersuche: „step“ sagt, wie weit das Einschlafen kam, „since“, wann es begann
+static const char *woke = nullptr;                // so kam die Uhr aus dem Tiefschlaf
 static void powerDown(uint64_t us)
 {
     plan = ASLEEP;
@@ -123,7 +126,6 @@ static void checkPhone()
 // Kein Aufwachen, sondern ein Neustart. Gehört die Uhr in den Tiefschlaf, dann jetzt: So kommt sie auch dann hinein,
 // wenn beim Abschalten oder bei einer Kontrolle etwas abstürzt
 static bool failed = false;
-bool sleepFailed() { return failed; }
 static void afterRestart(int reason)
 {
     uint32_t was = plan;
@@ -135,6 +137,7 @@ static void afterRestart(int reason)
     wantVibration = planVibration != 0;
     nextCheck = time(nullptr) + CHECK_EVERY;
     pinMode(MOTOR, OUTPUT);
+    step = 8;
     sleepUntilCheck();
 }
 void sleepResume()
@@ -144,8 +147,8 @@ void sleepResume()
     retries = 0;
     rtc_gpio_deinit(BOOT);
     pinMode(BOOT, INPUT_PULLUP);
-    if (startNow) { startNow = false; plan = 0; return; }   // während der Kontrolle geweckt: jetzt normal starten
-    if (alarmDue()) { alarmSince(planAlarm - 1); plan = 0; return; }        // normal starten, klingeln tut alarm.cpp
+    if (startNow) { startNow = false; plan = 0; woke = "Taste bei Kontrolle"; return; }   // während der Kontrolle geweckt: jetzt normal starten
+    if (alarmDue()) { alarmSince(planAlarm - 1); plan = 0; woke = "Wecker"; return; }        // normal starten, klingeln tut alarm.cpp
     settings.vibration = wantVibration;
     settings.quiet = planQuiet >> 31;
     settings.quietFrom = planQuiet >> 16 & 0x7FFF;
@@ -158,6 +161,7 @@ void sleepResume()
     } else if (bootHeld()) {
         vibrate(VIB_SHORT);
         plan = 0;
+        woke = "Taste";
         return;
     }
     sleepUntilCheck();
@@ -170,18 +174,46 @@ void sleepPlan()
     planQuiet = (uint32_t)settings.quiet << 31 | settings.quietFrom << 16 | settings.quietTo;
     plan = WANTED;
 }
+// Merkt es sich zusätzlich im Flash: Das übersteht auch einen Stromausfall, dann gilt „plan“ nicht mehr
+void sleepAnnounced()
+{
+    step = 0;
+    since = time(nullptr);
+    sleepPlan();
+    Preferences p;
+    if (p.begin("sleep")) { p.putBool("on", true); p.end(); }
+}
+String sleepNote(bool &odd)
+{
+    Preferences p;
+    bool wanted = p.begin("sleep") && p.getBool("on", false);
+    if (wanted) p.remove("on");
+    p.end();
+    odd = false;
+    if (!wanted && !failed && !woke) return "";
+    long slept = (long)((uint32_t)time(nullptr) - since);
+    odd = !woke || (!strcmp(woke, "Wecker") && slept < 60);
+    return String(woke ? woke : "statt Tiefschlaf") + ", Schritt " + String((unsigned)step) + ", nach " + String(slept) + " s, Weckgrund " +
+           String((int)esp_sleep_get_wakeup_cause());
+}
 // Direkt in den Tiefschlaf, ohne Neustart. Bluetooth wird nur getrennt und nicht abgebaut: Der Tiefschlaf schaltet den
 // Funk ohnehin aus. Stürzt dabei etwas ab, schläft die Uhr dank sleepPlan() nach dem Neustart ein
 void sleepNow(void (*screenPower)(bool))
 {
     lvgl_port_lock(-1);                           // wird nicht mehr freigegeben
     sleepPlan();
+    step = 1;
     screenPower(false);
+    step = 2;
     stepsSleep();
+    step = 3;
     wantVibration = settings.vibration;
     netEnable(false);
+    step = 4;
     bleGoodbye();                                 // das Handy soll es sofort merken
+    step = 5;
     SD_MMC.end();
+    step = 6;
     startNow = false;
     retries = 0;
     nextCheck = time(nullptr) + CHECK_EVERY;
