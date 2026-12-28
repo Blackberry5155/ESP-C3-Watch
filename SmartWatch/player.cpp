@@ -19,6 +19,7 @@ static std::mutex guard;                          // schützt die Texte und task
 typedef std::lock_guard<std::mutex> Lock;
 static TaskHandle_t task = nullptr;
 static String request, title, playing, error;
+static bool alone = false;                         // gehört zu request
 static volatile bool active = false, paused = false, quit = false;
 static volatile int skip = 0;
 static volatile uint32_t seconds = 0;
@@ -253,7 +254,7 @@ bool playable(const char *name)
     const char *dot = strrchr(name, '.');
     return dot && (!strcasecmp(dot, ".mp3") || !strcasecmp(dot, ".wav"));
 }
-static void playFolder(const String &path)        // ab diesem Titel bis zum Ende des Ordners
+static void playFolder(const String &path, bool single)      // ab diesem Titel bis zum Ende des Ordners
 {
     const int slash = path.lastIndexOf('/');
     const String dir = slash > 0 ? path.substring(0, slash) : "/", name = path.substring(slash + 1);
@@ -261,7 +262,7 @@ static void playFolder(const String &path)        // ab diesem Titel bis zum End
     std::vector<size_t> songs;
     size_t now = 0;
     if (folder.read(dir)) for (size_t i = 0; i < folder.entries.size(); i++) {
-        if (folder.entries[i].folder || !playable(folder.name(i))) continue;
+        if (folder.entries[i].folder || !playable(folder.name(i)) || (single && name != folder.name(i))) continue;
         if (name == folder.name(i)) now = songs.size();
         songs.push_back(i);
     }
@@ -293,25 +294,29 @@ static void playerTask(void *)
 {
     for (;;) {
         String path;
+        bool single;
         {
             Lock l(guard);
             playing = "";
             if (!request.length()) { active = false; task = nullptr; break; }
             path = request;
+            single = alone;
             request = error = "";
             quit = paused = false;
             skip = 0;
         }
-        playFolder(path);
+        playFolder(path, single);
         audioClose();
     }
     vTaskDelete(nullptr);
 }
-void playerStart(const String &path)
+void playerStart(const String &path, bool single)
 {
     if (aiPhase() == AI_RECORDING) return;
     Lock l(guard);
+    if (recorderActive()) { error = "Während einer Aufnahme bleibt der Lautsprecher aus."; return; }
     request = path;
+    alone = single;
     title = path.substring(path.lastIndexOf('/') + 1);
     error = "";
     quit = active = true;                         // beendet, was gerade läuft
@@ -326,7 +331,7 @@ void playerStart(const String &path)
 static bool waitFor(bool (*done)()) { for (int i = 0; i < 150 && !done(); i++) delay(10); return done(); }
 void playerStop() { Lock l(guard); request = ""; quit = true; }
 void playerEnd() { playerStop(); waitFor([] { return !active; }); }                        // vor dem Tiefschlaf
-void playerPause(bool on) { paused = on && active; }
+void playerPause(bool on) { paused = (on || recorderActive()) && active; }       // nicht in die eigene Aufnahme spielen
 void playerSilence() { playerPause(true); waitFor([] { return !audioOn; }); }               // das Mikrofon braucht die Leitungen
 void playerSkip(int by) { skip = by; }            // auch während der Pause: Der Titel wechselt, die Pause bleibt
 void playerRelease(const String &path)            // die Datei soll gelöscht werden
@@ -334,6 +339,7 @@ void playerRelease(const String &path)            // die Datei soll gelöscht we
     { Lock l(guard); if (playing != path) return; }
     playerEnd();
 }
+bool playerPlays(const String &path) { Lock l(guard); return active && (request.length() ? request : playing) == path; }
 bool playerActive() { return active; }
 bool playerPlaying() { return active && !paused; }
 int playerSeconds() { return seconds; }

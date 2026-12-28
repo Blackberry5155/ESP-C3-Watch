@@ -14,7 +14,8 @@ Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, da
 - **Navigation:** Abbiegehinweise aus Google Maps und eine Karte von OpenStreetMap
 - **Alltag:** Schritte, Tempo, Musik, Wecker, Taschenlampe, Stoppuhr, mehrere Timer mit Namen und Handysuche
 - **Dateien:** Bilder, Texte und Musik auf der SD-Karte ansehen und abspielen, an der Uhr und in der App. Kopieren in beide Richtungen und Löschen
-- **Musik von der SD-Karte:** aus dem Lautsprecher der Uhr oder über das Handy in dessen Bluetooth-Kopfhörer
+- **Mikrofon:** Aufnahmen auf die SD-Karte, an der Uhr anhören oder aufs Handy kopieren
+- **Musik von der SD-Karte:** alle Lieder in einer Liste, aus dem Lautsprecher der Uhr oder über das Handy in dessen Bluetooth-Kopfhörer
 - **App-Store:** in der Handy-App wählen, welche Apps die Uhr zeigt und in welcher Reihenfolge. Dazu gibt es Rechner, Notizen, Wetter, Kalender, Kamera-Auslöser, Würfel, Snake und 2048
 - **Browser:** suchen und Webseiten lesen, auch mit JavaScript, direkt über das WLAN der Uhr und ohne Handy
 - **Zeichnen:** mit dem Finger auf der Uhr malen und als Bild auf der SD-Karte speichern

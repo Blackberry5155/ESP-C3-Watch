@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.15.2";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.16.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine {
@@ -61,7 +61,7 @@ struct Running { time_t end; int left; String name; };    // gestarteter Timer; 
 static const size_t MAX_ALARMS = 8, MAX_NOTES = 20, MAX_TIMERS = 8, MAX_FACES = 6, MAX_FACE = 600;      // MAX_FACE: Bytes
 // Kennungen der Apps, gleich in der Handy-App (Store.kt). "more" und "settings" bleiben immer: Dort koppelt man die Uhr
 static const char *const APP_IDS[] = { "messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "calc", "notes", "weather",
-                                       "calendar", "camera", "dice", "snake", "2048", "timers", "files", "draw", "web", "more", "settings" };
+                                       "calendar", "camera", "dice", "snake", "2048", "timers", "files", "draw", "web", "recorder", "more", "settings" };
 struct Settings {
     int brightness = 80, timeout = 30, goal = 10000;      // Prozent, Sekunden, Schritte am Tag
     int volume = 60;                                      // Lautsprecher, Prozent (player.cpp)
@@ -74,7 +74,7 @@ struct Settings {
     bool seconds = true, digital = true, steps = true, weather = true, battery = true, messages = true, date = true;
     String bg;                                            // Hintergrundbild (background.cpp), leer = keines
     std::vector<String> replies = { "Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später" };
-    std::vector<String> apps = { "messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "files", "web", "more", "settings" };   // in dieser Reihenfolge
+    std::vector<String> apps = { "messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "files", "web", "recorder", "more", "settings" };   // in dieser Reihenfolge
     std::vector<Alarm> alarms;
     std::vector<Note> notes;
     std::vector<Timer> timers = { { 9 * 60, "Pasta" }, { 45 * 60, "Wäsche" } };
@@ -134,7 +134,8 @@ void photoPhoneSays(uint32_t id, const String &text);    // das Handy kann es ni
 
 // Musik aus dem Lautsprecher (player.cpp)
 bool playable(const char *name);
-void playerStart(const String &path);         // spielt ab hier den ganzen Ordner
+void playerStart(const String &path, bool alone = false);      // spielt ab hier den ganzen Ordner; alone: nur diese Datei
+bool playerPlays(const String &path);         // diese Datei läuft, macht Pause oder kommt gleich
 bool playerActive();                          // spielt oder macht Pause
 bool playerPlaying();
 void playerPause(bool on);
@@ -291,6 +292,17 @@ int  micRead(int16_t *mono, int samples);
 void micStop();
 void micRest();                               // Baustein in Ruhe; zählt auch, wenn er nie lief
 void playerRest();
+
+// Aufnahmen auf die SD-Karte (recorder.cpp)
+static const char *const RECORDINGS = "/aufnahmen";
+bool recorderStart();                         // false = Mikrofon besetzt
+void recorderStop();                          // speichert, was da ist; kehrt sofort zurück
+void recorderEnd();                           // wartet, bis die Datei fertig ist
+bool recorderActive();
+int  recorderSeconds();
+int  recorderLevel();                         // Lautstärke 0..32767
+const char *recorderError();                  // einmal nach dem Ende; nullptr = kein Fehler
+bool recorderWrites(const String &file);      // in diese Datei wird gerade aufgenommen
 
 // Gemini und Diktat über das Handy (ai.cpp). Aufrufe nur unter lvgl_port_lock()
 enum AiKind { AI_ASK, AI_REPLY };             // Frage beantworten / gesprochene Nachricht aufschreiben

@@ -310,7 +310,7 @@ static void onGesture(lv_event_t *)
     } else if (dir == LV_DIR_BOTTOM && current != T_CLOCK) showPage(T_CLOCK, FROM_TOP);
     else if (side && current == T_CLOCK) showPage(T_APPS, dir == LV_DIR_LEFT ? FROM_RIGHT : FROM_LEFT);
     else if (dir == LV_DIR_RIGHT) showPage(current == T_APPS ? T_CLOCK : T_APPS, TO_RIGHT);
-    else return;
+    else if (dir != LV_DIR_LEFT) return;
     lv_indev_wait_release(touch);                                  // Taste unter dem Finger nicht auslösen
 }
 // Liste ganz oben: Wischen nach unten nicht als Scrollen behandeln, sonst käme die Geste nie an
@@ -678,7 +678,7 @@ void uiCall(const String &cmd, const String &who)
     ringing = cmd == "incoming";
     if (ringing && was && who == ringingWho) return;        // nach dem Verbinden meldet das Handy den Anruf noch einmal
     ringingWho = who;
-    if (cmd == "incoming" || cmd == "outgoing") playerPause(true);
+    if (cmd == "incoming" || cmd == "outgoing") { playerPause(true); recorderStop(); }       // kein Gespräch mitschneiden
     if (ringing) { vibrate(VIB_CALL); screenWanted = true; }   // nur ein Anruf schaltet das Display ein
     else if (was) vibrate(VIB_STOP);
     if (cmd == "incoming" || cmd == "outgoing") {
@@ -819,7 +819,9 @@ static void updateMusic()                         // aus tick()
     snprintf(text, sizeof(text), "Lautstärke %d %%", settings.volume);
     setText(musicVolume, text);
 }
-void uiOpenMusic() { closeOverlay(); showPage(T_MUSIC, FROM_RIGHT); }
+void uiOpenMusic(Way way) { closeOverlay(); showPage(T_MUSIC, way); }
+void uiVolume(int by) { settings.volume = constrain(settings.volume + by, 0, 100); uiOwnSettingChanged(); }
+static void onSongs(lv_event_t *) { openTool(&SONGS_TOOL); }
 void uiWeatherChanged() { setText(lblWeather, state.weather.c_str()); uiToolChanged(); }
 static void onMusic(lv_event_t *e)
 {
@@ -828,9 +830,10 @@ static void onMusic(lv_event_t *e)
         if (!strcmp(n, "playpause")) playerPause(playerPlaying());
         else if (!strcmp(n, "next")) playerSkip(1);
         else if (!strcmp(n, "previous")) playerSkip(-1);
-        else { settings.volume = constrain(settings.volume + (strcmp(n, "volumeup") ? -10 : 10), 0, 100); uiOwnSettingChanged(); }
+        else uiVolume(strcmp(n, "volumeup") ? -10 : 10);
         return;
     }
+    if (!bleConnected()) { onSongs(nullptr); return; }              // ohne Handy bleibt die Musik auf der Karte
     bleSend(String("{\"t\":\"music\",\"n\":\"") + n + "\"}");
 }
 
@@ -959,7 +962,7 @@ static void onRecDone(lv_event_t *) { aiFinish(); }
 static void openRecorder(AiKind kind)
 {
     if (!aiReady()) return;
-    if (!aiStartVoice(kind)) { uiAlert("Fehler", "Aufnahme nicht möglich."); return; }
+    if (!aiStartVoice(kind)) { uiAlert("Fehler", recorderActive() ? "In der App Mikrofon läuft eine Aufnahme. Stoppe sie zuerst." : "Aufnahme nicht möglich."); return; }
     lv_obj_t *o = openOverlay(kind == AI_ASK ? "Frage sprechen" : "Nachricht sprechen");
     recOverlay = overlay;
     overlayLocked = true;
@@ -1043,6 +1046,7 @@ static void onUpdateMode(lv_event_t *)
     button(o, "Beenden", onClose, nullptr, 320, 0x6B1F1F);
     otaOverlay = overlay;
     overlayLocked = true;
+    recorderStop();                               // danach startet die Uhr neu
     otaEnable(true);
 }
 
@@ -1410,7 +1414,7 @@ static void updateCpu()
     const bool work = lv_disp_get_inactive_time(nullptr) < 1500 || lv_anim_count_running() || uiMapVisible() || mapLoading() ||
                       backgroundBusy() || transferBusy() || photoBusy() || filesDecoding() || drawSaving() || webBusy() || filesActive() ||
                       otaPercent() >= 0 || aiPhase() != AI_IDLE;
-    const bool middle = playerPlaying() || (screenOn && toolVisible());
+    const bool middle = playerPlaying() || recorderActive() || (screenOn && toolVisible());
     setCpuFrequencyMhz(screenOn && !settings.saver && work ? 240 : middle && !(screenOn && settings.saver) ? 160 : 80);
 }
 // WLAN braucht mit Display am meisten Strom, darum nur einschalten, solange es etwas zu tun gibt
@@ -1665,6 +1669,7 @@ static const App APPS[] = {
     { "snake", T_TOOL, "Snake", nullptr, 0x2E7D32 },                         { "2048", T_TOOL, "2048", "2k", 0xC46A1B },
     { "timers", T_TOOL, "Timer", LV_SYMBOL_LOOP, 0x9A5B13 },                 { "files", T_TOOL, "Dateien", LV_SYMBOL_DIRECTORY, 0x3B6EA8 },
     { "draw", T_TOOL, "Zeichnen", nullptr, 0xC2417A },                         { "web", T_TOOL, "Browser", nullptr, 0x1D7FA8 },
+    { "recorder", T_TOOL, "Mikrofon", nullptr, 0xB3373C },
 };
 static const Tool *findTool(const char *id)
 {
@@ -1673,6 +1678,7 @@ static const Tool *findTool(const char *id)
     if (!strcmp(id, FILES_TOOL.id)) return &FILES_TOOL;
     if (!strcmp(id, DRAW_TOOL.id)) return &DRAW_TOOL;
     if (!strcmp(id, BROWSER_TOOL.id)) return &BROWSER_TOOL;
+    if (!strcmp(id, RECORDER_TOOL.id)) return &RECORDER_TOOL;
     if (!strcmp(id, SNAKE_TOOL.id)) return &SNAKE_TOOL;
     if (!strcmp(id, MERGE_TOOL.id)) return &MERGE_TOOL;
     for (int i = 0; i < TOOL_COUNT; i++) if (!strcmp(id, TOOLS[i].id)) return &TOOLS[i];
@@ -1771,6 +1777,11 @@ static void drawIcon(lv_event_t *e)               // Symbole, die es in der Schr
             const float a = i * PI / 8 - PI / 2, b = a + PI / 8;
             stroke(lroundf(side * 11 * cosf(a)), lroundf(21 * sinf(a)), lroundf(side * 11 * cosf(b)), lroundf(21 * sinf(b)));
         }
+    } else if (app == "recorder") {
+        block(-7, -24, 7, 4, 7);
+        ring(0, -3, 15, 0, 180);
+        stroke(0, 13, 0, 22);
+        stroke(-9, 23, 9, 23);
     } else {                                      // Schlange
         l.width = 8;
         stroke(-18, 14, 4, 14);
@@ -1826,6 +1837,9 @@ static void updateTopBar()                        // aus tick(): Akku und blauer
         lv_obj_set_style_bg_opa(lblTopBattery, color.full ? LV_OPA_70 : LV_OPA_TRANSP, 0);
     }
     visible(lblTopBattery, show && state.battery >= 0);
+    const lv_color_t dot = lv_color_hex(recorderActive() ? 0xFF3B30 : 0x2F9BFF);      // rot: Das Mikrofon nimmt auf
+    if (lv_obj_get_style_bg_color(newDot, 0).full != dot.full) lv_obj_set_style_bg_color(newDot, dot, 0);
+    unread = unread || recorderActive();
     if (show && unread && lv_obj_has_flag(newDot, LV_OBJ_FLAG_HIDDEN)) pop(newDot, 14);
     visible(newDot, show && unread);
     lv_obj_align_to(newDot, lblTopBattery, LV_ALIGN_OUT_LEFT_MID, -8, 0);
@@ -1868,6 +1882,7 @@ static void tick(lv_timer_t *)
     updatePairing();
     updateTopBar();
     updateMusic();
+    soundTick();
     photoTick();
     int timeout = settings.saver ? min(settings.timeout, 10) : settings.timeout;
     if (backgroundBusy()) uiWake();
@@ -2084,7 +2099,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     musicVolume = label(p, "", &font_de_20, 0xBBBBBB);
     musicEnd = button(p, "Beenden", [](lv_event_t *) { playerStop(); }, nullptr, 320);
     for (lv_obj_t *o : { musicBar, musicVolume, musicEnd }) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-    button(p, LV_SYMBOL_DIRECTORY " Musik auf der SD-Karte", [](lv_event_t *) { openTool(&FILES_TOOL); }, nullptr, 340);
+    button(p, LV_SYMBOL_SD_CARD " Musik von der SD-Karte", onSongs, nullptr, 340, 0x1F5FAF);
 
     p = page(tiles[T_TIMER], "Stoppuhr");
     swLabel = label(p, "", &font_de_28);
@@ -2100,6 +2115,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     button(p, LV_SYMBOL_BLUETOOTH " Handy koppeln", onPair, nullptr, 340);
     button(p, LV_SYMBOL_WIFI " WLAN verbinden", onWifi, nullptr, 340);
     button(p, "Browser", [](lv_event_t *) { openTool(&BROWSER_TOOL); }, nullptr, 340);       // auch ohne Handy erreichbar
+    button(p, "Mikrofon", [](lv_event_t *) { openTool(&RECORDER_TOOL); }, nullptr, 340);
     button(p, LV_SYMBOL_DIRECTORY " Dateien ansehen", [](lv_event_t *) { openTool(&FILES_TOOL); }, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über WLAN", onFiles, nullptr, 340);
     button(p, LV_SYMBOL_SD_CARD " Dateien über Hotspot", onFiles, (void *)1, 340);

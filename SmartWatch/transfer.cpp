@@ -64,6 +64,7 @@ static const char *removePath(const String &path)     // nullptr = gelöscht
     if (!pathOk(path) || path == "/") return "Ungültiger Name";
     if (ownFile(path)) return "Diese Datei braucht die Uhr selbst";
     if (!sdMount()) return "Keine SD-Karte in der Uhr";
+    if (recorderWrites(path)) return "Diese Aufnahme läuft noch";
     playerRelease(path);
     switch (f_unlink(("0:" + path).c_str())) {
         case FR_OK: return nullptr;

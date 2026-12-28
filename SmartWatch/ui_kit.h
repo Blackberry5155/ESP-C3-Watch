@@ -45,7 +45,8 @@ bool uiInCall();                                  // es klingelt oder die Anrufa
 bool uiRinging();                                 // ein Anruf klingelt gerade
 bool uiOnClock();                                 // das Zifferblatt ist die aktuelle Seite
 void uiOpenApps();
-void uiOpenMusic();
+void uiOpenMusic(Way way = FROM_RIGHT);
+void uiVolume(int by);                            // Lautsprecher lauter oder leiser
 bool uiBrowserVisible();
 bool uiWifiOff();                                 // true = Energiesparen lässt kein WLAN zu und sagt es; sonst schaltet es WLAN ein
 void uiChooseWifi();
@@ -63,12 +64,21 @@ struct Tool {
 };
 extern const Tool TOOLS[];                        // tools.cpp
 extern const int TOOL_COUNT;
-extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL, DRAW_TOOL, BROWSER_TOOL;
+extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL, DRAW_TOOL, BROWSER_TOOL, RECORDER_TOOL, SONGS_TOOL;
 
 // Ein Bild anzeigen (files.cpp): label steht da, bis es gelesen ist
 lv_obj_t *pictureBegin(lv_obj_t *parent, const char *text);
 void pictureData(uint8_t *data, size_t size);     // JPEG oder PNG aus malloc(), wird danach freigegeben
 void pictureTick();
+
+// Die Seite einer Datei (files.cpp); fileShowTick() ruft die App auf, aus der sie kommt
+void fileShow(const String &path, uint32_t size, uint32_t time);
+void fileShowTick();
+
+// Mikrofon und Liste der Lieder (sound.cpp)
+String recordingTitle(const char *name);
+void soundTick();                                 // aus tick()
+bool songsSearching();
 
 // Fotos aus Nachrichten (photo.cpp)
 void photoShow(lv_obj_t *parent, uint32_t id);

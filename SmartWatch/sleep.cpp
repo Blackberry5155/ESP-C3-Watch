@@ -226,7 +226,8 @@ void sleepNow(void (*screenPower)(bool))
     screenPower(false);
     step = 2;
     stepsSleep();
-    playerEnd();                                  // vor der SD-Karte
+    recorderEnd();                                // vor der SD-Karte
+    playerEnd();
     step = 3;
     wantVibration = settings.vibration;
     for (const uint32_t start = millis(); netEnable(false), netOn() && millis() - start < 1000;) delay(10);

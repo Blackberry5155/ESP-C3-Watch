@@ -52,7 +52,7 @@ static String wantedPicture;
 static uint8_t *wantedData = nullptr;             // oder ein Bild aus dem Speicher
 static size_t wantedSize;
 static lv_obj_t *pictureLabel;                    // steht da, bis das Bild kommt
-bool filesDecoding() { return decoding; }
+bool filesDecoding() { return decoding || songsSearching(); }
 
 struct Picture { uint8_t *pixels = nullptr; int w = 0, h = 0; const char *error = nullptr; };
 // step: Bytes pro Bildpunkt der Quelle (2 = RGB565 mit dem höheren Byte zuerst). turn: 3, 6 oder 8 wie im Exif-Feld
@@ -263,6 +263,45 @@ static String readText(const String &path, uint32_t from, uint32_t &used)
 
 // ---------- Eine Datei ----------
 static void showFile();
+static bool isTake() { return target.startsWith(RECORDINGS) && target.lastIndexOf('/') == (int)strlen(RECORDINGS) && playable(target.c_str()); }
+static String shownName() { return isTake() ? recordingTitle(nameOf(target).c_str()) : nameOf(target); }
+static lv_obj_t *takePlay, *takeBar, *takeText;   // Aufnahmen spielt die Uhr gleich auf ihrer Seite ab
+static String takePath;
+static void takeEnd()
+{
+    if (takePath.length() && playerPlays(takePath)) playerStop();
+    takePath = "";
+    takeBar = nullptr;
+}
+static void updateTake()
+{
+    if (!takeBar) return;
+    const bool mine = playerPlays(takePath), on = mine && playerPlaying();
+    setText(takePlay, on ? LV_SYMBOL_PAUSE " Pause" : LV_SYMBOL_PLAY " Anhören");
+    glide(takeBar, mine ? playerPercent() : 0);
+    char text[48];
+    const int now = mine ? playerSeconds() : 0, all = max((int)targetSize - 44, 0) / (MIC_RATE * 2);
+    snprintf(text, sizeof(text), "%d:%02d von %d:%02d, Lautstärke %d %%", now / 60, now % 60, all / 60, all % 60, settings.volume);
+    setText(takeText, text);
+}
+static void addTake(lv_obj_t *o)
+{
+    lv_obj_t *b = button(o, "", [](lv_event_t *) {
+        if (playerPlays(takePath)) playerPause(playerPlaying()); else playerStart(takePath, true);
+        updateTake();
+    }, nullptr, 340, BLUE);
+    lv_obj_t *bar = lv_bar_create(o), *r;
+    lv_obj_set_size(bar, 320, 8);
+    takeText = label(o, "", &font_de_20, GREY);
+    r = row(o);
+    button(r, LV_SYMBOL_VOLUME_MID, [](lv_event_t *) { uiVolume(-10); }, nullptr, 150);
+    button(r, LV_SYMBOL_VOLUME_MAX, [](lv_event_t *) { uiVolume(10); }, nullptr, 150);
+    takePlay = lv_obj_get_child(b, 0);
+    takeBar = bar;
+    takePath = target;
+    lv_obj_add_event_cb(bar, [](lv_event_t *e) { if (lv_event_get_target(e) == takeBar) takeEnd(); }, LV_EVENT_DELETE, nullptr);
+    updateTake();
+}
 static void toPhone(const char *what)
 {
     if (!phoneNote) return;
@@ -284,7 +323,7 @@ static void updatePhoneNote()
 static void onDelete(lv_event_t *)
 {
     lv_obj_t *o = openOverlay("Löschen?");
-    wrapped(o, nameOf(target).c_str());
+    wrapped(o, shownName().c_str());
     wrapped(o, "Das lässt sich nicht rückgängig machen.", &font_de_20, GREY);
     button(o, "Löschen", [](lv_event_t *) { fileDelete(target); closeOverlay(); }, nullptr, 320, RED);
     button(o, "Behalten", [](lv_event_t *) { showFile(); }, nullptr, 320);
@@ -293,14 +332,16 @@ static void showFile()
 {
     const String name = nameOf(target);
     const Kind kind = kindOf(name.c_str());
+    const bool take = isTake();
     uint32_t used = 0;
     const String text = kind == K_OTHER ? readText(target, textFrom, used) : String();
-    lv_obj_t *o = openOverlay(kind == K_PICTURE ? "Bild" : kind != K_OTHER ? "Musik" : used ? "Text" : "Datei");
+    lv_obj_t *o = openOverlay(kind == K_PICTURE ? "Bild" : take ? "Aufnahme" : kind != K_OTHER ? "Musik" : used ? "Text" : "Datei");
+    takeEnd();
     ticket++;
     wantedPicture = "";
     phoneText = "";
     askedAt = 0;
-    wrapped(o, name.c_str());
+    wrapped(o, shownName().c_str());
     label(o, sizeText(targetSize).c_str(), &font_de_20, GREY);
     if (kind == K_PICTURE) {
         pictureBegin(o, "Bild wird geladen...");
@@ -313,7 +354,8 @@ static void showFile()
         next = textFrom + used;
         if (next < targetSize) button(o, "Weiterlesen", [](lv_event_t *) { textFrom = next; showFile(); }, nullptr, 320, BLUE);
     } else if (kind == K_OTHER && targetSize) wrapped(o, "Diese Datei kann die Uhr nicht anzeigen.", &font_de_20, GREY);
-    if (kind == K_WATCH_MUSIC) button(o, LV_SYMBOL_VOLUME_MAX " Auf der Uhr abspielen", [](lv_event_t *) { playerStart(target); uiOpenMusic(); }, nullptr, 340, BLUE);
+    if (take) addTake(o);
+    else if (kind == K_WATCH_MUSIC) button(o, LV_SYMBOL_VOLUME_MAX " Auf der Uhr abspielen", [](lv_event_t *) { playerStart(target); uiOpenMusic(); }, nullptr, 340, BLUE);
     if (kind == K_WATCH_MUSIC || kind == K_PHONE_MUSIC) button(o, LV_SYMBOL_AUDIO " Am Handy abspielen", [](lv_event_t *) { toPhone("play"); }, nullptr, 340);
     button(o, LV_SYMBOL_DOWNLOAD " Aufs Handy kopieren", [](lv_event_t *) { toPhone("save"); }, nullptr, 340);
     phoneNote = wrapped(o, "", &font_de_20, GREY);
@@ -321,6 +363,16 @@ static void showFile()
     button(o, LV_SYMBOL_TRASH " Löschen", onDelete, nullptr, 340, RED);
     button(o, "Zurück", onClose, nullptr, 340);
 }
+
+void fileShow(const String &path, uint32_t size, uint32_t time)
+{
+    target = path;
+    targetSize = size;
+    targetTime = time;
+    textFrom = 0;
+    showFile();
+}
+void fileShowTick() { updatePhoneNote(); updateTake(); }
 
 // ---------- Ordner ----------
 static void openFolder(const String &path) { folder = path; shownRows = PAGE_ROWS; rebuild = toTop = true; }
@@ -331,11 +383,7 @@ static void onRow(lv_event_t *e)
     if (rebuild || i >= list.entries.size()) return;
     const String path = pathIn(folder, list.name(i));
     if (list.entries[i].folder) return openFolder(path);
-    target = path;
-    targetSize = list.entries[i].size;
-    targetTime = list.entries[i].time;
-    textFrom = 0;
-    showFile();
+    fileShow(path, list.entries[i].size, list.entries[i].time);
 }
 static void filesOpen(lv_obj_t *t)
 {
@@ -372,7 +420,7 @@ static void filesOpen(lv_obj_t *t)
 }
 static void filesTick()
 {
-    updatePhoneNote();
+    fileShowTick();
     String error;
     if (fileDeleted(error)) {
         if (error.length()) uiAlert("Löschen", error + ".");

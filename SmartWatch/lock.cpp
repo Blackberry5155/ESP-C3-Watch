@@ -107,6 +107,7 @@ void lockCommand(const String &newSalt, const String &newHash, bool setPin, cons
         setLost(true);
         filesStop();
         if (aiPhase() == AI_RECORDING) aiCancel();
+        recorderStop();
         lock();
     } else if (nowLost == "false") {
         setLost(false);

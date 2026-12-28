@@ -149,7 +149,7 @@ static bool start(AiKind k, bool voice)
     phase = AI_IDLE;
     return false;
 }
-bool aiStartVoice(AiKind k) { if (phase == AI_IDLE) typed = ""; return start(k, true); }
+bool aiStartVoice(AiKind k) { if (recorderActive()) return false; if (phase == AI_IDLE) typed = ""; return start(k, true); }
 bool aiStartText(const String &question)
 {
     if (phase != AI_IDLE) return false;
