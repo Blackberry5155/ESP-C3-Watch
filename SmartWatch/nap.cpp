@@ -1,11 +1,11 @@
-// Schlaf bei dunklem Display. Der Speicher bleibt erhalten, Bluetooth ist aus. Geweckt wird durch BOOT oder PWR,
+// Schlaf bei dunklem Display. Der Speicher bleibt erhalten, Bluetooth ist aus. Geweckt wird durch die BOOT-Taste,
 // einen Anruf (listen.cpp) oder den Timer; alle 5 Minuten holt die Uhr neue Nachrichten vom Handy, in der Ruhezeit alle 30.
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 #include "lvgl_v8_port.h"
 #include "app.h"
 
-static const gpio_num_t BOOT = (gpio_num_t)PIN_BOOT, PWR = (gpio_num_t)PIN_PWR;
+static const gpio_num_t BOOT = GPIO_NUM_0;
 static const uint32_t CHECK_EVERY = 5 * 60 * 1000, CHECK_QUIET = 30 * 60 * 1000, LISTEN_EVERY = 5000;      // Millisekunden
 static const uint32_t FIND_PHONE = 25000, GREETING = 20000, QUIET = 3000, MAX_VISIT = 45000;
 static unsigned naps = 0;
@@ -30,14 +30,11 @@ static bool doze(uint32_t ms)                     // false = doch nicht geschlaf
     }
     gpio_sleep_sel_dis(BOOT);
     gpio_wakeup_enable(BOOT, GPIO_INTR_LOW_LEVEL);
-    gpio_sleep_sel_dis(PWR);
-    gpio_wakeup_enable(PWR, GPIO_INTR_HIGH_LEVEL);
     esp_sleep_enable_gpio_wakeup();
     esp_sleep_enable_timer_wakeup(ms * 1000ULL);
     esp_light_sleep_start();
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     gpio_wakeup_disable(BOOT);
-    gpio_wakeup_disable(PWR);
     lvgl_port_unlock();
     naps++;
     delay(2);
@@ -76,18 +73,18 @@ static void visit()
     bleShortVisit = false;
 }
 
-static bool pressed()                             // Taste gedrückt: warten, ob das Display angeht
+static bool pressed()                             // BOOT gedrückt: warten, ob das Display angeht
 {
-    if (!buttonDown()) return false;
-    for (uint32_t start = millis(); displayOff && (buttonDown() || millis() - start < 500);) delay(5);
+    if (digitalRead(BOOT)) return false;
+    for (uint32_t start = millis(); displayOff && (!digitalRead(BOOT) || millis() - start < 500);) delay(5);
     return !displayOff;
 }
 
 void napPoll()
 {
     static uint32_t busyAt = 0;                   // am PC bleibt die Uhr wach, sonst verschwindet der USB-Anschluss
-    // Taste gedrückt: Es wird vielleicht ein langer Druck, dann soll Bluetooth nicht aus- und gleich wieder angehen
-    if (!displayOff || buttonDown() || uiTest || Serial.isPlugged() || !quietFor()) busyAt = millis();
+    // BOOT gedrückt: Es wird vielleicht ein langer Druck, dann soll Bluetooth nicht aus- und gleich wieder angehen
+    if (!displayOff || !digitalRead(BOOT) || uiTest || Serial.isPlugged() || !quietFor()) busyAt = millis();
     if (millis() - busyAt < 1000) return;
 
     uint32_t every = checkEvery();
@@ -107,7 +104,7 @@ void napPoll()
         }
         if (listening) listenEnd();
         visit();
-        if (!displayOff) break;                   // Anruf oder Taste: verbunden bleiben
+        if (!displayOff) break;                   // Anruf oder BOOT: verbunden bleiben
         every = checkEvery();
         phoneOff(every);
         listening = listenBegin();

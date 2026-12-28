@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.7.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.7.1";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
@@ -201,10 +201,6 @@ void listenEnd();
 
 // Tiefschlaf (sleep.cpp)
 static const uint32_t BOOT_HOLD_MS = 3000;
-// Die beiden Tasten tun dasselbe. BOOT zieht GPIO0 auf Masse, PWR legt GPIO10 auf HIGH (und hängt zudem am Stromregler)
-static const int PIN_BOOT = 0, PIN_PWR = 10;
-inline void buttonsBegin() { pinMode(PIN_BOOT, INPUT_PULLUP); pinMode(PIN_PWR, INPUT_PULLDOWN); }
-inline bool buttonDown() { return !digitalRead(PIN_BOOT) || digitalRead(PIN_PWR); }
 void sleepResume();                           // ganz am Anfang von setup(): kehrt nur zurück, wenn die Uhr starten soll
 void sleepNow(void (*screenPower)(bool on));  // kehrt nicht zurück
 void sleepPlan();                             // der nächste Neustart führt in den Tiefschlaf

@@ -1221,13 +1221,13 @@ static void buildApps();
 static void sleepMode(bool sleep)
 {
     lv_indev_t *touch = lv_indev_get_next(nullptr);
-    if (touch && sleep) lv_timer_pause(touch->driver->read_timer);    // Antippen weckt nicht, nur BOOT und PWR
+    if (touch && sleep) lv_timer_pause(touch->driver->read_timer);    // Antippen weckt nicht, nur die BOOT-Taste
     if (touch && !sleep) {
         lv_indev_reset(touch, nullptr);
         lv_indev_wait_release(touch);                                 // aufliegender Finger löst nichts aus
         lv_timer_resume(touch->driver->read_timer);
     }
-    lv_timer_set_period(tickTimer, sleep ? 50 : 100);             // dunkel: die Tasten sollen sofort wirken; meistens schläft die Uhr ohnehin
+    lv_timer_set_period(tickTimer, sleep ? 50 : 100);             // dunkel: BOOT soll sofort wirken; meistens schläft die Uhr ohnehin
     if (sleep) {
         setCpuFrequencyMhz(80);                                       // WLAN schaltet tick() aus
     } else {
@@ -1567,7 +1567,7 @@ static void pollBoot(void *)                      // alle 20 ms, unabhängig von
 {
     static uint8_t history = 0;                   // 1 = losgelassen; beim Aufwecken ist die Taste noch gedrückt
     static uint16_t held = 0;                     // 0 = kein gültiger Druck
-    history = history << 1 | !buttonDown();
+    history = history << 1 | digitalRead(0);
     if ((history & 0x0F) == 0x0C) { bootPressed = true; held = 1; }   // zweimal los, dann zweimal gedrückt
     else if (history & 1) held = 0;
     else if (held && held++ == BOOT_HOLD_MS / 20) bootLong = true;
@@ -1631,11 +1631,11 @@ static void tick(lv_timer_t *)
     }
     if (announce) {
         vibrate(VIB_SHORT);
-        wrapped(openOverlay("Tiefschlaf"), "Zum Aufwecken BOOT oder PWR 3 Sekunden lang drücken.\n\nAlle 30 Minuten schaut die Uhr kurz nach neuen Nachrichten.");
+        wrapped(openOverlay("Tiefschlaf"), "Zum Aufwecken BOOT 3 Sekunden lang drücken.\n\nAlle 30 Minuten schaut die Uhr kurz nach neuen Nachrichten.");
         overlayLocked = true;
     }
     if (!sleepAt) lockTick();                               // zuletzt: liegt über allem, was gerade aufging
-    if (sleepAt && millis() - sleepAt > 2500 && !buttonDown()) sleepWanted = true;    // erst nach dem Loslassen
+    if (sleepAt && millis() - sleepAt > 2500 && digitalRead(0)) sleepWanted = true;    // erst nach dem Loslassen
     if (!screenOn && !filesActive()) netEnable(false);
     if (screenOn && time(nullptr) != lastSecond) {
         lastSecond = time(nullptr);
@@ -1655,7 +1655,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     setScreen = screenPower;
     setBrightness = brightness;
     applyPower();
-    buttonsBegin();
+    pinMode(0, INPUT_PULLUP);
     esp_timer_create_args_t boot = {};
     boot.callback = pollBoot;
     boot.name = "boot";

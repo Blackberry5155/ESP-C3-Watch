@@ -1,4 +1,4 @@
-// Tiefschlaf: alles aus. Nur BOOT oder PWR (3 s halten) startet die Uhr wieder; alle 30 Minuten fragt sie kurz das Handy ab.
+// Tiefschlaf: alles aus. Nur BOOT (3 s halten) startet die Uhr wieder; alle 30 Minuten fragt sie kurz das Handy ab.
 // Ist ein Wecker fällig, startet sie von selbst.
 #include <esp_sleep.h>
 #include <driver/gpio.h>
@@ -7,7 +7,7 @@
 #include "lvgl_v8_port.h"
 #include "app.h"
 
-static const gpio_num_t BOOT = (gpio_num_t)PIN_BOOT, PWR = (gpio_num_t)PIN_PWR, MOTOR = GPIO_NUM_18;
+static const gpio_num_t BOOT = GPIO_NUM_0, MOTOR = GPIO_NUM_18;
 static const int CHECK_EVERY = 30 * 60;           // Sekunden
 static const uint32_t FIND_PHONE = 60000, MAX_CHECK = 90000, QUIET = 10000;     // Millisekunden
 
@@ -62,9 +62,6 @@ static void powerDown(uint64_t us)
     rtc_gpio_pullup_en(BOOT);
     rtc_gpio_pulldown_dis(BOOT);
     esp_sleep_enable_ext0_wakeup(BOOT, 0);
-    rtc_gpio_pulldown_en(PWR);
-    rtc_gpio_pullup_dis(PWR);
-    esp_sleep_enable_ext1_wakeup(1ULL << PWR, ESP_EXT1_WAKEUP_ANY_HIGH);
     esp_sleep_enable_timer_wakeup(us);
     Serial.flush();
     esp_deep_sleep_start();
@@ -81,10 +78,10 @@ static void sleepUntilCheck()
 
 static bool alarmDue() { return planAlarm && time(nullptr) >= (time_t)planAlarm - 2; }
 
-static bool buttonHeld()                           // 3 s am Stück gedrückt?
+static bool bootHeld()                            // 3 s am Stück gedrückt?
 {
     for (uint32_t start = millis(); millis() - start < BOOT_HOLD_MS; delay(10))
-        if (!buttonDown()) return false;
+        if (digitalRead(BOOT)) return false;
     return true;
 }
 
@@ -114,7 +111,7 @@ static void checkPhone()
         if (now && !was) lastLine = millis();
         was = now;
         if (now ? millis() - lastLine > QUIET : millis() - start > FIND_PHONE) break;
-        if (!buttonDown()) low = 0;
+        if (digitalRead(BOOT)) low = 0;
         else if (!low) low = millis();
         else if (millis() - low > BOOT_HOLD_MS) { startNow = true; break; }
         delay(10);
@@ -143,9 +140,7 @@ void sleepResume()
     if (reason != ESP_RST_DEEPSLEEP) return afterRestart(reason);
     retries = 0;
     rtc_gpio_deinit(BOOT);
-    rtc_gpio_hold_dis(PWR);
-    rtc_gpio_deinit(PWR);
-    buttonsBegin();
+    pinMode(BOOT, INPUT_PULLUP);
     if (startNow) { startNow = false; plan = 0; return; }   // während der Kontrolle geweckt: jetzt normal starten
     if (alarmDue()) { alarmSince(planAlarm - 1); plan = 0; return; }        // normal starten, klingeln tut alarm.cpp
     settings.vibration = wantVibration;
@@ -157,7 +152,7 @@ void sleepResume()
         checkPhone();
         nextCheck = time(nullptr) + CHECK_EVERY;
         if (startNow) { vibrate(VIB_SHORT); delay(200); powerDown(1000); }
-    } else if (buttonHeld()) {
+    } else if (bootHeld()) {
         vibrate(VIB_SHORT);
         plan = 0;
         return;
