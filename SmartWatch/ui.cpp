@@ -1493,12 +1493,14 @@ static const App APPS[] = {
     { "camera", T_TOOL, "Kamera", nullptr, 0x4B5563 },                       { "dice", T_TOOL, "Würfel", nullptr, 0x7A4BB0 },
     { "snake", T_TOOL, "Snake", nullptr, 0x2E7D32 },                         { "2048", T_TOOL, "2048", "2k", 0xC46A1B },
     { "timers", T_TOOL, "Timer", LV_SYMBOL_LOOP, 0x9A5B13 },                 { "files", T_TOOL, "Dateien", LV_SYMBOL_DIRECTORY, 0x3B6EA8 },
+    { "draw", T_TOOL, "Zeichnen", nullptr, 0xC2417A },
 };
 static const Tool *findTool(const char *id)
 {
     if (!strcmp(id, ALARM_TOOL.id)) return &ALARM_TOOL;
     if (!strcmp(id, TIMERS_TOOL.id)) return &TIMERS_TOOL;
     if (!strcmp(id, FILES_TOOL.id)) return &FILES_TOOL;
+    if (!strcmp(id, DRAW_TOOL.id)) return &DRAW_TOOL;
     if (!strcmp(id, SNAKE_TOOL.id)) return &SNAKE_TOOL;
     if (!strcmp(id, MERGE_TOOL.id)) return &MERGE_TOOL;
     for (int i = 0; i < TOOL_COUNT; i++) if (!strcmp(id, TOOLS[i].id)) return &TOOLS[i];
@@ -1579,6 +1581,13 @@ static void drawIcon(lv_event_t *e)               // Symbole, die es in der Schr
             const int dx = i == 4 ? 0 : i % 2 ? 10 : -10, dy = i == 4 ? 0 : i < 2 ? -10 : 10;
             block(dx - 4, dy - 4, dx + 4, dy + 4, LV_RADIUS_CIRCLE);
         }
+    } else if (app == "draw") {                   // Stift über einer Linie
+        l.width = 9;
+        stroke(-7, 7, 13, -13);
+        const lv_point_t tip[3] = { point(-13, 13), point(-11, 3), point(-3, 11) };
+        lv_draw_polygon(ctx, &solid, tip, 3);
+        l.width = 4;
+        stroke(-16, 23, 16, 23);
     } else {                                      // Schlange
         l.width = 8;
         stroke(-18, 14, 4, 14);

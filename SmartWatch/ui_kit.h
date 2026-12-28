@@ -41,7 +41,7 @@ struct Tool {
 };
 extern const Tool TOOLS[];                        // tools.cpp
 extern const int TOOL_COUNT;
-extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL;
+extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL, DRAW_TOOL;
 
 // Ein Bild anzeigen (files.cpp): label steht da, bis es gelesen ist
 lv_obj_t *pictureBegin(lv_obj_t *parent, const char *text);

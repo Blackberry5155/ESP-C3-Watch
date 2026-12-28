@@ -69,6 +69,7 @@ In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken s
 | Kalender | Termine der nächsten 7 Tage aus den sichtbaren Kalendern des Handys (Freigabe **Kalender**), stündlich neu |
 | Kamera | drückt den Auslöser der offenen Kamera-App, auch nach 3 Sekunden (braucht die Bedienungshilfe) |
 | Würfel | ein oder zwei Würfel und Münzwurf |
+| Zeichnen | mit dem Finger malen: 12 Farben, 3 Stiftdicken, Radierer und Rückgängig. **Speichern** legt ein PNG im Ordner **zeichnungen** auf der SD-Karte ab, zu sehen unter **Dateien** und in der Handy-App. Das Blatt bleibt beim Verlassen erhalten, nach einem Neustart oder Tiefschlaf ist es leer (ab Firmware 2.10.0) |
 | Snake, 2048 | mit Wischen gesteuert, **Beenden** führt zurück |
 
 Der Wecker braucht die Uhrzeit vom Handy: Nach leerem Akku muss sich die Uhr zuerst einmal verbinden.

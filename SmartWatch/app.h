@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.9.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.10.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine {
@@ -61,7 +61,7 @@ struct Running { time_t end; int left; String name; };    // gestarteter Timer; 
 static const size_t MAX_ALARMS = 8, MAX_NOTES = 20, MAX_TIMERS = 8, MAX_FACES = 6, MAX_FACE = 600;      // MAX_FACE: Bytes
 // Kennungen der Apps, gleich in der Handy-App (Store.kt). "more" und "settings" bleiben immer: Dort koppelt man die Uhr
 static const char *const APP_IDS[] = { "messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "calc", "notes", "weather",
-                                       "calendar", "camera", "dice", "snake", "2048", "timers", "files", "more", "settings" };
+                                       "calendar", "camera", "dice", "snake", "2048", "timers", "files", "draw", "more", "settings" };
 struct Settings {
     int brightness = 80, timeout = 30, goal = 10000;      // Prozent, Sekunden, Schritte am Tag
     int volume = 60;                                      // Lautsprecher, Prozent (player.cpp)
@@ -127,6 +127,7 @@ bool photoControl(const String &cmd);         // vom Handy, siehe ota.cpp
 bool photoData(const uint8_t *data, size_t length);
 void photoPoll();
 bool photoBusy();
+bool drawSaving();                            // eine Zeichnung wird gerade gespeichert (draw.cpp)
 void photoPhoneSays(uint32_t id, const String &text);    // das Handy kann es nicht schicken
 
 // Musik aus dem Lautsprecher (player.cpp)
