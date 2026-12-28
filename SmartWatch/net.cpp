@@ -14,28 +14,23 @@ static String password, uploadToken;            // für jede Sitzung neu
 static File upload;
 static bool uploadOk = false;
 
-void netBegin()
-{
-    WiFi.mode(WIFI_STA);
-    prefs.begin("wifi");
-    String ssid = prefs.getString("ssid"), pass = prefs.getString("pass");
-    if (ssid.length()) WiFi.begin(ssid.c_str(), pass.c_str());
-    configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "ch.pool.ntp.org", "pool.ntp.org");
-}
+void netBegin() { prefs.begin("wifi"); }          // eingeschaltet wird erst bei Bedarf, siehe wifiFor() in ui.cpp
 
+static bool enabled = false;
 void netEnable(bool on)
 {
-    static bool enabled = true;
     if (on == enabled) return;
     enabled = on;
     if (!on) { filesStop(); WiFi.disconnect(true); WiFi.mode(WIFI_OFF); return; }
     WiFi.mode(WIFI_STA);
     String ssid = prefs.getString("ssid"), pass = prefs.getString("pass");
     if (ssid.length()) WiFi.begin(ssid.c_str(), pass.c_str());
+    configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "ch.pool.ntp.org", "pool.ntp.org");
 }
 
 void netScan()
 {
+    if (!enabled) { enabled = true; WiFi.mode(WIFI_STA); }     // ohne zu verbinden, das störte die Suche
     if (WiFi.status() != WL_CONNECTED) WiFi.disconnect();   // laufender Verbindungsversuch blockiert die Suche
     WiFi.scanDelete(); 
     WiFi.scanNetworks(true);

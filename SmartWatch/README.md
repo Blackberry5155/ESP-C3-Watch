@@ -170,7 +170,11 @@ Ein Release der Uhr entsteht von selbst: `FW_VERSION` in `app.h` erhöhen und au
 `SmartWatch-App/` in Android Studio öffnen oder dort `./gradlew assembleRelease` ausführen. Der Schlüssel kommt über `SMARTWATCH_KEYSTORE` (Pfad) und `SMARTWATCH_KEYSTORE_PASSWORD`. Nur mit demselben Schlüssel lässt sich eine neue APK über die alte installieren.
 
 ## Stromsparen
-Ist das Display aus, schläft die ganze Uhr, siehe „Schlaf bei dunklem Display“.
+Ist das Display aus, schläft die ganze Uhr, siehe „Schlaf bei dunklem Display“. Ab Firmware 2.11.0 spart sie auch sonst:
+- **WLAN** geht nur an, solange es gebraucht wird: Karte, Dateien über WLAN, Netz wählen, oder wenn die Uhrzeit fehlt. Die Karte braucht darum beim Öffnen ein paar Sekunden zum Verbinden.
+- **Prozessor:** voller Takt beim Berühren, bei Bewegung und beim Übertragen, sonst ein Drittel davon.
+- **Mikrofon und Lautsprecher** sind schon ab dem Start in Ruhe.
+- **Handy nicht in Reichweite:** Die Uhr sucht es weiterhin alle 5 Minuten, aber zwei von drei Malen nur 10 statt 25 Sekunden lang.
 
 ## Grenzen
 - Google Maps: nur Abbiegehinweise vom Handy, keine Karte.

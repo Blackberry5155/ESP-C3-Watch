@@ -7,7 +7,7 @@
 
 static const gpio_num_t BOOT = GPIO_NUM_0;
 static const uint32_t CHECK_EVERY = 5 * 60 * 1000, CHECK_QUIET = 30 * 60 * 1000, LISTEN_EVERY = 5000;      // Millisekunden
-static const uint32_t FIND_PHONE = 25000, GREETING = 20000, QUIET = 3000, MAX_VISIT = 45000;
+static const uint32_t FIND_PHONE = 25000, FIND_AGAIN = 10000, GREETING = 20000, QUIET = 3000, MAX_VISIT = 45000;
 static unsigned naps = 0;
 unsigned napCount() { return naps; }
 static uint32_t checkEvery() { return quietTime() ? CHECK_QUIET : CHECK_EVERY; }
@@ -52,6 +52,9 @@ static void phoneOff(uint32_t every)              // abmelden, dann merkt sich d
 // Kurz verbinden: Neues holen, oder bei einem Anruf abwarten, was das Handy meldet. Danach ist Bluetooth noch an
 static void visit()
 {
+    static unsigned missed = 0;                   // Handy ausser Reichweite: nur jedes dritte Mal lange suchen
+    const uint32_t find = missed % 3 ? FIND_AGAIN : FIND_PHONE;
+    bool found = false;
     bleShortVisit = true;
     if (!bleBegin()) reportRestart(WHY_BLE_ON);
     uint32_t start = millis(), connectedAt = 0;
@@ -62,15 +65,17 @@ static void visit()
         uint32_t now = millis();
         if (!bleConnected()) {
             connectedAt = 0;
-            if (now - start > FIND_PHONE) break;
+            if (now - start > find) break;
         } else if (!connectedAt) {
             connectedAt = now;
+            found = true;
         } else if ((int32_t)(state.timeAt - start) < 0) {       // noch nicht begrüsst
             if (now - connectedAt > GREETING) break;
         } else if (now - state.timeAt > QUIET && now - state.lastAt > QUIET) {
             break;
         }
     }
+    missed = found || !displayOff ? 0 : missed + 1;
     bleShortVisit = false;
 }
 

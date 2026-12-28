@@ -67,9 +67,14 @@ int micRead(int16_t *mono, int samples)           // blockiert, bis die Daten da
     return got;
 }
 
-void micStop()
+static void adcOff()
 {
     static const uint8_t OFF[][2] = { { 0x4B, 0xFF }, { 0x4C, 0xFF }, { 0x40, 0x80 }, { 0x01, 0x7F }, { 0x06, 0x07 } };
     if (adc) wrAll(OFF, sizeof(OFF) / 2);
+}
+void micStop()
+{
+    adcOff();
     i2s.end();
 }
+void micRest() { if (findAdc()) adcOff(); }

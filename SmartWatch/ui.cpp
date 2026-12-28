@@ -133,6 +133,7 @@ lv_obj_t *openOverlay(const char *title)
 void onClose(lv_event_t *) { closeOverlay(); }
 
 // ---------- Seiten: Zifferblatt, Apps und die einzelnen Apps ----------
+static uint32_t mapSince = 0;                     // seit wann die Karte offen ist
 static void onlyCurrent(lv_anim_t * = nullptr)
 {
     for (int i = 0; i < T_COUNT; i++) if (i != current) lv_obj_add_flag(tiles[i], LV_OBJ_FLAG_HIDDEN);
@@ -142,6 +143,7 @@ static void showPage(int page, int fromX = 0, int fromY = 0)      // fromX/fromY
     if (page == current) return;
     int old = current;
     current = page;
+    if (page == T_NAV && old != page) mapSince = millis();
     if (old == T_TOOL && tool && tool->close) tool->close();
     for (lv_obj_t *t : tiles) { lv_anim_del(t, nullptr); lv_obj_set_pos(t, 0, 0); }
     onlyCurrent();
@@ -215,9 +217,11 @@ static void onGesture(lv_event_t *)
     lv_indev_wait_release(touch);                                  // Taste unter dem Finger nicht auslösen
 }
 // Liste ganz oben: Wischen nach unten nicht als Scrollen behandeln, sonst käme die Geste nie an
+static void updateCpu();
 static void onTouch(lv_indev_drv_t *, uint8_t event)
 {
     if (event != LV_EVENT_PRESSED) return;
+    updateCpu();                                  // sofort, nicht erst beim nächsten Takt
     for (lv_obj_t *o = lv_indev_get_obj_act(); o; o = lv_obj_get_parent(o))
         if (lv_obj_has_flag(o, LV_OBJ_FLAG_SCROLLABLE)) lv_obj_set_scroll_dir(o, lv_obj_get_scroll_top(o) > 0 ? LV_DIR_VER : LV_DIR_BOTTOM);
 }
@@ -671,6 +675,7 @@ void uiMapChanged()                               // Karte, Positionspunkt und H
     String d = !bleConnected() ? "Kein Handy verbunden"
              : !state.hasPos ? "Karte: warte auf GPS vom Handy..."
              : mapLoading() ? "Karte wird geladen..."
+             : !netConnected() && settings.wifi && !settings.saver && millis() - mapSince < 15000 ? "WLAN verbindet sich..."
              : !netConnected() ? "Für die Karte braucht die Uhr WLAN, zum Beispiel den Hotspot vom Handy."
              : "Karte nicht erreichbar, neuer Versuch folgt.";
     if (bleConnected() && state.lastAt) d += "\n\nZuletzt: " + state.lastType + " vor " + String((millis() - state.lastAt) / 1000) + " s";
@@ -699,9 +704,6 @@ static void updateMusic()                         // aus tick()
             if (onWatch) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
         uiMusicChanged();
     }
-    static bool fast = false;                     // dunkel genügt sonst der langsamste Takt
-    const bool playing = !screenOn && playerPlaying();
-    if (playing != fast) { fast = playing; if (!screenOn) setCpuFrequencyMhz(playing ? 160 : 80); }
     if (!onWatch || !screenOn || current != T_MUSIC) return;
     setText(musicTrack, playerTitle().c_str());
     char text[48];
@@ -738,8 +740,11 @@ static void onStopwatchReset(lv_event_t *) { swRunning = false; swSum = 0; }
 static String chosenSsid;
 static std::vector<String> networks;
 static lv_timer_t *scanTimer = nullptr;
-static lv_timer_t *connectTimer = nullptr;
+static lv_timer_t *connectTimer = nullptr, *filesTimer = nullptr;
+static uint32_t wifiUsedAt = 0;                   // 0 = gerade nicht nötig
+static lv_obj_t *scanOverlay;
 static int connectTicks;
+static void wifiFor(bool now);
 static void onConnectPoll(lv_timer_t *t)
 {
     connectTicks++;
@@ -752,6 +757,7 @@ static void onConnectPoll(lv_timer_t *t)
 }
 static void connectWith(const String &pass)
 {
+    wifiFor(true);
     netConnect(chosenSsid, pass);
     uiAlert("WLAN", "Verbinde mit " + chosenSsid);
     connectTicks = 0;
@@ -764,12 +770,11 @@ static void onNetwork(lv_event_t *e)
     chosenSsid = networks[i];
     askText("WLAN-Passwort", connectWith);
 }
-static lv_obj_t *scanOverlay;
 static void onScanPoll(lv_timer_t *t)
 {
-    int n = overlay == scanOverlay ? netScanResult(networks) : 0;
+    int n = scanOverlay && overlay == scanOverlay ? netScanResult(networks) : 0;
     if (n < 0) return;
-    if (overlay == scanOverlay) {
+    if (scanOverlay && overlay == scanOverlay) {
         if (n == 0) wrapped(overlay, "Keine Netzwerke gefunden.");
         for (size_t i = 0; i < networks.size(); i++) button(overlay, networks[i].c_str(), onNetwork, (void *)i, 340);
     }
@@ -791,18 +796,34 @@ static void onWifi(lv_event_t *)
     if (wifiOff()) return;
     lv_obj_t *o = openOverlay("WLAN wählen");
     scanOverlay = overlay;
+    wifiUsedAt = 0;                                         // danach neu verbinden: Die Suche trennt
     button(o, "Zurück", onClose, nullptr, 340);
     netScan();
     if (!scanTimer) scanTimer = lv_timer_create(onScanPoll, 500, nullptr);
 }
 static void onFilesStop(lv_event_t *) { filesStop(); closeOverlay(); }
+static lv_obj_t *filesInfo = nullptr;               // null, sobald der Hinweis geschlossen ist
+static int filesTicks;
+static void onFilesPoll(lv_timer_t *t)                      // WLAN geht erst jetzt an: auf die Verbindung warten
+{
+    if (filesInfo && !netConnected() && ++filesTicks < 30) return;                // höchstens 15 s
+    lv_timer_del(t);
+    filesTimer = nullptr;
+    if (filesInfo) lv_label_set_text(filesInfo, filesStart(false).c_str());
+}
 static void onFiles(lv_event_t *e)
 {
     if (wifiOff()) return;
-    String info = filesStart(lv_event_get_user_data(e) != nullptr);
+    const bool hotspot = lv_event_get_user_data(e) != nullptr;
+    wifiFor(true);
+    const bool wait = !hotspot && !netConnected();
+    String info = wait ? "Verbinde mit dem WLAN ..." : filesStart(hotspot);
     lv_obj_t *o = openOverlay("Dateien");
-    wrapped(o, info.c_str());
+    filesInfo = wrapped(o, info.c_str());
+    lv_obj_add_event_cb(filesInfo, [](lv_event_t *e) { if (lv_event_get_target(e) == filesInfo) filesInfo = nullptr; }, LV_EVENT_DELETE, nullptr);
     button(o, "Beenden", onFilesStop, nullptr, 320, 0x6B1F1F);
+    filesTicks = 0;
+    if (wait && !filesTimer) filesTimer = lv_timer_create(onFilesPoll, 500, nullptr);
 }
 static void onFindPhone(lv_event_t *e)
 {
@@ -1276,11 +1297,30 @@ static void updateSpeed()
 }
 
 // ---------- Einstellungen ----------
+// Prozessortakt: voll beim Berühren, bei Bewegung und Arbeit, sonst sparsam. Nur aus dem LVGL-Task aufrufen
+static void updateCpu()
+{
+    const bool work = lv_disp_get_inactive_time(nullptr) < 1500 || lv_anim_count_running() || uiMapVisible() || mapLoading() ||
+                      backgroundBusy() || transferBusy() || photoBusy() || filesDecoding() || drawSaving() || filesActive() ||
+                      otaPercent() >= 0 || aiPhase() != AI_IDLE;
+    const bool middle = playerPlaying() || (screenOn && toolVisible());
+    setCpuFrequencyMhz(screenOn && !settings.saver && work ? 240 : middle && !(screenOn && settings.saver) ? 160 : 80);
+}
+// WLAN braucht mit Display am meisten Strom, darum nur einschalten, solange es etwas zu tun gibt
+static void wifiFor(bool now)                     // now: gleich einschalten, nicht erst beim nächsten Takt
+{
+    if (overlay != scanOverlay) scanOverlay = nullptr;
+    const bool allowed = settings.wifi && !settings.saver;
+    if (now || uiMapVisible() || filesActive() || connectTimer || filesTimer) wifiUsedAt = millis() | 1;
+    else if (wifiUsedAt && millis() - wifiUsedAt > 20000) wifiUsedAt = 0;             // kurz weg und zurück: verbunden bleiben
+    const bool noTime = time(nullptr) < 1700000000;                                   // Uhrzeit aus dem Internet
+    netEnable(allowed && (wifiUsedAt || noTime || scanOverlay));
+}
 static void applyPower()
 {
     setBrightness(forcedBrightness >= 0 ? forcedBrightness : settings.saver ? min(settings.brightness, 30) : settings.brightness);
-    netEnable(settings.wifi && !settings.saver);
-    setCpuFrequencyMhz(settings.saver ? 80 : 240);
+    wifiFor(false);
+    updateCpu();
 }
 void uiForceBrightness(int percent) { forcedBrightness = percent; if (screenOn) applyPower(); }
 void uiDarkBattery(bool dark) { darkBattery = dark; }
@@ -1298,7 +1338,7 @@ static void sleepMode(bool sleep)
     }
     lv_timer_set_period(tickTimer, sleep ? 50 : 100);             // dunkel: BOOT soll sofort wirken; meistens schläft die Uhr ohnehin
     if (sleep) {
-        setCpuFrequencyMhz(playerPlaying() ? 160 : 80);               // WLAN schaltet tick() aus
+        updateCpu();                                                  // WLAN schaltet tick() aus
     } else {
         applyPower();
     }
@@ -1732,11 +1772,13 @@ static void tick(lv_timer_t *)
     }
     if (!sleepAt) lockTick();                               // zuletzt: liegt über allem, was gerade aufging
     if (sleepAt && millis() - sleepAt > 2500 && digitalRead(0)) sleepWanted = true;    // erst nach dem Loslassen
-    if (!screenOn && !filesActive()) netEnable(false);
+    if (screenOn || filesActive()) wifiFor(false);
+    else { wifiUsedAt = 0; netEnable(false); }
+    updateCpu();
     if (screenOn && time(nullptr) != lastSecond) {
         lastSecond = time(nullptr);
         updateClock();
-        setText(wifiLabel, netStatus().c_str());
+        setText(wifiLabel, netConnected() ? netStatus().c_str() : settings.saver || !settings.wifi ? "WLAN ist aus" : "WLAN: geht an, sobald es gebraucht wird");
         if (current == T_NAV) uiMapChanged();
     }
     if (screenOn && toolVisible() && tool->tick) tool->tick();

@@ -60,12 +60,17 @@ static void setLoudness()
     loudness = wanted;
     wr(0x32, wanted <= 0 ? 0 : min(100 + wanted * 136 / 100, 236));      // 0,5 dB pro Schritt, 191 = 0 dB
 }
+static void codecOff()
+{
+    static const uint8_t OFF[][2] = { { 0x32, 0x00 }, { 0x13, 0x00 }, { 0x12, 0x20 }, { 0x0E, 0xFF }, { 0x0D, 0xFC }, { 0x01, 0x00 }, { 0x00, 0x00 } };
+    if (codec) wrAll(OFF, sizeof(OFF) / 2);
+}
+void playerRest() { if (!audioOn && findCodec()) codecOff(); }
 static void audioClose()
 {
     if (!audioOn) return;
-    static const uint8_t OFF[][2] = { { 0x32, 0x00 }, { 0x13, 0x00 }, { 0x12, 0x20 }, { 0x0E, 0xFF }, { 0x0D, 0xFC }, { 0x01, 0x00 }, { 0x00, 0x00 } };
     digitalWrite(AMP, LOW);
-    if (codec) wrAll(OFF, sizeof(OFF) / 2);
+    codecOff();
     if (tx) { i2s_channel_disable(tx); i2s_del_channel(tx); tx = nullptr; }
     audioOn = false;
 }

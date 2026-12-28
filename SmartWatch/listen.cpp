@@ -5,7 +5,7 @@
 #include <esp_mac.h>
 #include "app.h"
 
-static const uint32_t LISTEN = 150;               // ms; das Handy sendet etwa alle 100 ms
+static const uint32_t LISTEN = 120;               // ms; das Handy sendet etwa alle 100 ms
 static uint8_t beacon[16];                        // 7a1e0005-5b0e-4c2a-9c3f-<Adresse der Uhr>, letztes Byte zuerst
 static volatile uint16_t doneCommand = 0;
 static volatile bool heard = false, begun = false;

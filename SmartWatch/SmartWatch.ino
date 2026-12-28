@@ -122,6 +122,8 @@ void setup()
     batteryTimer(nullptr);
     if (stepsBegin()) lv_timer_create([](lv_timer_t *) { stepsPoll(); }, 3000, nullptr);
     lockBegin();
+    micRest();                                    // stehen nach dem Einschalten nicht von selbst still
+    playerRest();
     uiBegin(screenPower, brightness);
     sleepShowMissed();
     lvgl_port_unlock();
@@ -144,5 +146,7 @@ void loop()
         if (sleepWanted) sleepNow(screenPower);
         napPoll();
     }
-    delay(displayOff && !filesActive() ? 50 : 5);
+    // Nur beim Übertragen eilt es; Tasten und Berührungen laufen anderswo
+    const bool busy = filesActive() || transferBusy() || photoBusy() || backgroundBusy() || otaPercent() >= 0;
+    delay(busy ? 5 : displayOff ? 50 : 15);
 }
