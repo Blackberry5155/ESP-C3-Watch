@@ -8,6 +8,9 @@ static i2c_master_dev_handle_t imu = nullptr;
 static Preferences prefs;
 struct Saved { int day, steps, unsent; int64_t lastStep; };
 static Saved saved = { 0, 0, 0, 0 };
+struct Day { int day, steps; };
+static const int KEEP = 14;
+static Day days[KEEP] = {};                        // abgeschlossene Tage, neuester zuerst
 static uint32_t lastCounter = 0, pending = 0;     // pending: gezählt, bevor die Uhrzeit bekannt war
 
 static bool wr(uint8_t reg, uint8_t v)
@@ -40,6 +43,7 @@ bool stepsBegin()
 {
     prefs.begin("schritte");
     if (prefs.getBytesLength("s") == sizeof(saved)) prefs.getBytes("s", &saved, sizeof(saved));
+    if (prefs.getBytesLength("h") == sizeof(days)) prefs.getBytes("h", days, sizeof(days));
 
     i2c_master_bus_handle_t bus = nullptr;
     if (i2c_master_get_bus_handle(0, &bus) != ESP_OK) return false;
@@ -77,6 +81,19 @@ void stepsReport()                                // Tag und Gesamtzahl, darum d
     bleSend("{\"t\":\"steps\",\"d\":" + String(saved.day) + ",\"n\":" + String(saved.steps) + "}");
     saved.unsent = 0;
 }
+void stepDaysReport()
+{
+    String all;
+    for (const Day &d : days) if (d.day) all += (all.length() ? "," : "") + String(d.day) + ":" + String(d.steps);
+    if (all.length()) bleSend("{\"t\":\"stepDays\",\"v\":\"" + all + "\"}");
+}
+static void dayDone()
+{
+    if (!saved.day) return;
+    memmove(days + 1, days, sizeof(Day) * (KEEP - 1));
+    days[0] = { saved.day, saved.steps };
+    prefs.putBytes("h", days, sizeof(days));
+}
 static void save() { prefs.putBytes("s", &saved, sizeof(saved)); }
 
 void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer, im Schlaf seltener
@@ -98,7 +115,7 @@ void stepsPoll()                                  // alle 3 s aus dem LVGL-Timer
         struct tm tm;
         localtime_r(&now, &tm);
         int day = (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday;
-        if (day != saved.day) { stepsReport(); saved.day = day; saved.steps = 0; dirty = true; }
+        if (day != saved.day) { stepsReport(); dayDone(); saved.day = day; saved.steps = 0; dirty = true; }
         if (pending) {
             bool before = saved.steps < settings.goal;
             saved.steps += pending;

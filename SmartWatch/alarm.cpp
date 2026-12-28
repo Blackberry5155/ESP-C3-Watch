@@ -1,4 +1,5 @@
 // Wecker: bis zu acht, einmalig oder an gewählten Wochentagen. Einstellen kann man sie hier und in der Handy-App.
+// Auch die Timer (timers.cpp) klingeln hier.
 // Geweckt wird auch aus dem Schlaf (uiQuietFor) und aus dem Tiefschlaf (sleep.cpp).
 #include "ui_kit.h"
 
@@ -13,6 +14,8 @@ static bool missed = false;                       // fällig geworden im Tiefsch
 static uint32_t ringStart = 0;
 static int unanswered = 0;
 static lv_obj_t *view = nullptr, *viewTime;
+static bool timerRings = false;                   // die Ansicht gehört zu einem Timer
+static String timerName;
 
 static time_t dueAfter(const Alarm &a, time_t t)
 {
@@ -35,17 +38,22 @@ static time_t checkedUntil()
     time_t now = time(nullptr);
     return last && now - last <= JUMP && last - now <= JUMP ? last : now;
 }
-time_t alarmNext()
+time_t alarmNextRing()
 {
     time_t now = time(nullptr), next = again, from = checkedUntil();
     if (now < VALID) return 0;
-    if (view || missed) return now;
     for (const Alarm &a : settings.alarms) {
         time_t due = dueAfter(a, from);
         if (due && (!next || due < next)) next = due;
     }
     if (now > last && (!next || next > now)) last = now;     // im Schlaf läuft alarmTick() selten
     return next;
+}
+time_t alarmNext()
+{
+    if (view || missed) return time(nullptr);
+    time_t next = alarmNextRing(), timer = timersNext();
+    return timer && (!next || timer < next) ? timer : next;
 }
 void alarmSince(time_t t) { last = t; missed = true; }
 bool alarmRinging() { return view; }
@@ -58,21 +66,30 @@ static void quiet()
     vibrateEnd(VIB_WAKE);
 }
 static void later(int seconds) { quiet(); again = time(nullptr) + seconds; }
-void alarmSnooze() { unanswered = 0; later(SNOOZE); }
+void alarmSnooze() { if (timerRings) return quiet(); unanswered = 0; later(SNOOZE); }
 static void onSnooze(lv_event_t *) { alarmSnooze(); }
-static void onStop(lv_event_t *) { unanswered = 0; again = 0; quiet(); }
+static void onStop(lv_event_t *) { if (!timerRings) unanswered = 0, again = 0; quiet(); }
+static void onMinute(lv_event_t *) { quiet(); timersStart(60, timerName); }
 
-static void ring()
+static void ring(bool timer)
 {
-    again = 0;
+    if (!timer) again = 0;
     ringStart = millis();
-    if (view) return;
+    if (view) { if (timerRings == timer) return; quiet(); }             // der Wecker geht einem Timer vor
+    timerRings = timer;
     view = box(lv_layer_top(), 410, 502, 0, 0x000000, 0, 0);
     lv_obj_add_flag(view, LV_OBJ_FLAG_CLICKABLE);            // nichts darunter treffen
-    lv_obj_align(label(view, "Wecker", &font_de_28, accentColor()), LV_ALIGN_TOP_MID, 0, 62);
+    lv_obj_align(label(view, timer ? "Timer" : "Wecker", &font_de_28, accentColor()), LV_ALIGN_TOP_MID, 0, timer ? 40 : 62);
+    if (timer && timerName.length()) {
+        lv_obj_t *n = label(view, timerName.c_str(), &font_de_28);
+        lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(n, 330, 34);
+        lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 80);
+    }
     viewTime = label(view, "", &font_digits_110);
     lv_obj_align(viewTime, LV_ALIGN_TOP_MID, 0, 112);
-    lv_obj_t *b = button(view, "Schlummern (10 Min)", onSnooze, nullptr, 330, 0x1F5FAF);
+    lv_obj_t *b = timer ? button(view, "Noch 1 Minute", onMinute, nullptr, 330, 0x1F5FAF) : button(view, "Schlummern (10 Min)", onSnooze, nullptr, 330, 0x1F5FAF);
     lv_obj_set_height(b, 84);
     lv_obj_align(b, LV_ALIGN_TOP_MID, 0, 258);
     b = button(view, "Stopp", onStop, nullptr, 330, 0xA32626);
@@ -83,10 +100,28 @@ static void ring()
     uiWake();
 }
 
+static void ringOn(time_t now)                    // solange es klingelt
+{
+    if (!view) return;
+    if (millis() - ringStart > RING_MS) {
+        if (timerRings) { quiet(); return uiAlert("Timer abgelaufen", timerName.length() ? timerName : String("Die Zeit ist um.")); }
+        if (++unanswered < MAX_AUTO) return later(SNOOZE);
+        unanswered = 0;
+        return quiet();
+    }
+    if (!vibrating()) vibrate(VIB_WAKE);                    // der Timer kam dazwischen
+    struct tm c;
+    localtime_r(&now, &c);
+    char text[8];
+    snprintf(text, sizeof(text), "%02d:%02d", c.tm_hour, c.tm_min);
+    setText(viewTime, text);
+}
+
 void alarmTick()
 {
     time_t now = time(nullptr);
-    if (now < VALID) return;
+    if (!view && !uiInCall() && timersTake(timerName)) { missed = false; ring(true); }     // mehrere nacheinander
+    if (now < VALID) return ringOn(now);
     const time_t from = checkedUntil();
     bool due = missed || (again && now >= again && now - again <= JUMP), changed = false;
     if (again && now - again > JUMP) again = 0;
@@ -101,20 +136,10 @@ void alarmTick()
     }
     if (now > from || from == now) last = now;              // stellt das Handy die Uhr leicht zurück, nicht zweimal wecken
     if (changed) uiOwnSettingChanged();
+    if (view && timerRings && uiInCall()) { quiet(); timersStart(5, timerName); }      // nach dem Anruf noch einmal
     if ((due || view) && uiInCall()) return later(60);      // der Anruf vibriert schon selbst
-    if (due) ring();
-    if (!view) return;
-    if (millis() - ringStart > RING_MS) {
-        if (++unanswered < MAX_AUTO) return later(SNOOZE);
-        unanswered = 0;
-        return quiet();
-    }
-    if (!vibrating()) vibrate(VIB_WAKE);                    // der Timer kam dazwischen
-    struct tm c;
-    localtime_r(&now, &c);
-    char text[8];
-    snprintf(text, sizeof(text), "%02d:%02d", c.tm_hour, c.tm_min);
-    setText(viewTime, text);
+    if (due) ring(false);
+    ringOn(now);
 }
 
 // ---------- App ----------
@@ -149,7 +174,7 @@ static void onDelete(lv_event_t *)
     closeOverlay();
     uiOwnSettingChanged();
 }
-static lv_obj_t *roller(lv_obj_t *parent, int count, int selected)
+lv_obj_t *roller(lv_obj_t *parent, int count, int selected)
 {
     String options;
     for (int i = 0; i < count; i++) options += (i ? "\n" : "") + String(i < 10 ? "0" : "") + String(i);
@@ -207,7 +232,7 @@ static void onSwitchAlarm(lv_event_t *e)
 }
 static void showNext()
 {
-    time_t now = time(nullptr), next = alarmNext();
+    time_t now = time(nullptr), next = alarmNextRing();
     String s = now < VALID ? "Die Zeit kommt vom Handy." : "Kein Wecker aktiv";
     if (next) {
         long minutes = (next - now + 59) / 60;

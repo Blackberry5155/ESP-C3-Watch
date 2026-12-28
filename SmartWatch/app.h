@@ -8,11 +8,12 @@
 
 LV_FONT_DECLARE(font_de_20);
 LV_FONT_DECLARE(font_de_28);
+LV_FONT_DECLARE(font_de_44);
 LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.5.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.6.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
@@ -46,26 +47,34 @@ struct State {
 extern State state;
 
 // Einstellungen (settings.cpp)
-enum Face { FACE_SPORT, FACE_DIGITAL, FACE_SIMPLE, FACE_COUNT };
+// Ab FACE_LAYOUTS aus einer Liste von Elementen (face.cpp): erst die eingebauten, FACE_CUSTOM ist selbst gestaltet
+enum Face { FACE_SPORT, FACE_DIGITAL, FACE_SIMPLE, FACE_LAYOUTS, FACE_AGENDA = FACE_LAYOUTS, FACE_BIG, FACE_CLASSIC, FACE_CUSTOM, FACE_COUNT };
 // Wecker (alarm.cpp). days: Bit 0 = Montag bis Bit 6 = Sonntag, 0 = einmal
 struct Alarm { int minutes; int days; bool on; };
 struct Note { bool done; String text; };
-static const size_t MAX_ALARMS = 8, MAX_NOTES = 20;
+struct Timer { int seconds; String name; };       // gespeicherter Timer (timers.cpp)
+struct Running { time_t end; int left; String name; };    // gestarteter Timer; end 0 = angehalten, dann bleiben left Sekunden
+static const size_t MAX_ALARMS = 8, MAX_NOTES = 20, MAX_TIMERS = 8, MAX_FACES = 6, MAX_FACE = 600;      // MAX_FACE: Bytes
 // Kennungen der Apps, gleich in der Handy-App (Store.kt). "more" und "settings" bleiben immer: Dort koppelt man die Uhr
 static const char *const APP_IDS[] = { "messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "calc", "notes", "weather",
-                                       "calendar", "camera", "dice", "snake", "2048", "more", "settings" };
+                                       "calendar", "camera", "dice", "snake", "2048", "timers", "more", "settings" };
 struct Settings {
     int brightness = 80, timeout = 30, goal = 10000;      // Prozent, Sekunden, Schritte am Tag
     bool hour24 = true, mph = false, saver = false, wifi = true, popup = true, vibration = true;
+    bool quiet = false, lockWake = false;                 // Ruhezeit; bei jedem Einschalten sperren (lock.cpp)
+    int quietFrom = 22 * 60, quietTo = 7 * 60;            // Minuten seit Mitternacht
     // Zifferblatt
-    int face = FACE_SPORT, dim = 30;                      // dim: Hintergrund so viele Prozent dunkler
+    int face = FACE_SPORT, custom = 0, dim = 30;          // custom: Platz in faces; dim: Hintergrund so viele Prozent dunkler
     uint32_t hands = 0x3BD12F, rings = 0x3BD12F, text = 0x22E6E0;
     bool seconds = true, digital = true, steps = true, weather = true, battery = true, messages = true, date = true;
     String bg;                                            // Hintergrundbild (background.cpp), leer = keines
     std::vector<String> replies = { "Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später" };
-    std::vector<String> apps = { "messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "more", "settings" };   // in dieser Reihenfolge
+    std::vector<String> apps = { "messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "more", "settings" };   // in dieser Reihenfolge
     std::vector<Alarm> alarms;
     std::vector<Note> notes;
+    std::vector<Timer> timers = { { 9 * 60, "Pasta" }, { 45 * 60, "Wäsche" } };
+    std::vector<Running> running;                         // nur an der Uhr, das Handy bekommt sie nicht
+    std::vector<String> faces;                            // eigene Zifferblätter, siehe face.cpp
 };
 static const int PRESET_COUNT = 4;
 static const uint32_t PRESETS[PRESET_COUNT] = { 0x3BD12F, 0xFF7A00, 0x2F9BFF, 0xFF3040 };
@@ -74,6 +83,7 @@ bool sdMount();
 void settingsLoad();
 bool settingsSave();
 bool settingsSet(const String &key, const String &value);   // prüft den Wert; false = unbekannt oder ungültig
+bool quietTime();                             // jetzt ist Ruhezeit
 String settingsJson();                        // alles für die Handy-App
 void settingsReport();
 
@@ -154,7 +164,22 @@ void stepsPoll();
 void stepsReport();                           // Stand von heute ans Handy
 void stepsDiag();
 void stepsSleep();                            // speichern und Sensor abschalten
+void stepDaysReport();                        // die letzten Tage, falls das Handy sie verpasst hat
 void uiGoalReached();
+
+// Akkuverlauf (battery.cpp): bleibt im Schlaf erhalten, bis das Handy ihn hat
+void batteryLog(int percent, bool charging);
+void batteryReport();
+void batteryDrop(uint32_t untilMinute);
+
+// Sperre mit PIN (lock.cpp)
+void lockBegin();
+bool lockActive();                            // Gesperrt: nur Zifferblatt, Wecker, Licht und der Hinweis auf Neues
+void lockScreenOn();                          // das Display geht an
+void lockTick();
+void lockNews();                              // eine neue Nachricht kam
+void lockCommand(const String &salt, const String &hash, bool setPin, const String &lost);     // vom Handy
+void lockReport();
 
 // Stromregler AXP2101 (SmartWatch.ino): Ausgang ALDO1 bis ALDO4 einschalten, falls er aus ist
 void pmuRailOn(int aldo);
@@ -183,8 +208,11 @@ void sleepShowMissed();                       // im Schlaf gefundene Mitteilunge
 extern volatile bool sleepWanted;             // von ui.cpp gesetzt, von loop() ausgeführt
 
 // Wecker (alarm.cpp)
-time_t alarmNext();                           // wann der nächste klingelt, auch nach dem Schlummern; 0 = keiner
+time_t alarmNext();                           // wann der nächste klingelt, auch Timer und nach dem Schlummern; 0 = keiner
+time_t alarmNextRing();                       // dasselbe ohne Timer
 void alarmSince(time_t t);                    // nach dem Tiefschlaf: auch klingeln, was seit t fällig war
+
+void timersShift(long seconds);               // die Uhr wurde zum ersten Mal gestellt
 
 // Vibration (vibrate.cpp)
 enum Vibration { VIB_STOP, VIB_SHORT, VIB_MESSAGE, VIB_ALARM, VIB_CALL, VIB_BATTERY, VIB_WAKE };

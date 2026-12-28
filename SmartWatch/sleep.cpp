@@ -18,7 +18,7 @@ RTC_DATA_ATTR static uint16_t used = 0;
 RTC_DATA_ATTR static char stash[6000];            // Mitteilungen: Uhrzeit, Länge, Zeile vom Handy
 // Übersteht auch einen Neustart oder Absturz; nach dem Einschalten steht Zufälliges darin, darum die Kennzahlen
 enum : uint32_t { WANTED = 0x5C81AF01, ASLEEP = 0x5C81AF02 };
-RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration, planAlarm;       // planAlarm: Zeit des nächsten Weckers, 0 = keiner
+RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration, planAlarm, planQuiet;       // planAlarm: Zeit des nächsten Weckers, 0 = keiner
 struct Head { uint32_t at; uint16_t length; } __attribute__((packed));
 
 static void keep(const std::string &line)
@@ -144,6 +144,9 @@ void sleepResume()
     if (startNow) { startNow = false; plan = 0; return; }   // während der Kontrolle geweckt: jetzt normal starten
     if (alarmDue()) { alarmSince(planAlarm - 1); plan = 0; return; }        // normal starten, klingeln tut alarm.cpp
     settings.vibration = wantVibration;
+    settings.quiet = planQuiet >> 31;
+    settings.quietFrom = planQuiet >> 16 & 0x7FFF;
+    settings.quietTo = planQuiet & 0xFFFF;
     vibrateBegin();
     if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
         checkPhone();
@@ -161,6 +164,7 @@ void sleepPlan()
 {
     planVibration = settings.vibration;
     planAlarm = alarmNext();
+    planQuiet = (uint32_t)settings.quiet << 31 | settings.quietFrom << 16 | settings.quietTo;
     plan = WANTED;
 }
 // Startet neu und schläft gleich danach ein: Dann ist alles sicher aus, egal, was gerade lief

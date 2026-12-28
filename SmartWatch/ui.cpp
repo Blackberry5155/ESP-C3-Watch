@@ -20,17 +20,17 @@ static lv_obj_t *mapImg, *mapDot, *mapHeading, *mapCredit, *mapZoom[2];
 static lv_point_t headingPts[2];
 static lv_point_t arrowPts[8], headPts[3];
 static lv_obj_t *msgList, *navDist, *navText, *navEta, *musicTrack, *musicArtist;
-static lv_obj_t *swLabel, *cdLabel, *wifiLabel;
+static lv_obj_t *swLabel, *wifiLabel;
 lv_obj_t *overlay = nullptr;
 static lv_obj_t *aiList, *aiQuestion, *aiAnswer;
 static void (*setScreen)(bool);
 static int forcedBrightness = -1;
 static bool darkBattery = false;
 static const Tool *tool = nullptr;                 // was gerade in tiles[T_TOOL] steht
-static bool screenOn = true, swRunning = false, cdRunning = false;
+static bool screenOn = true, swRunning = false;
 static lv_timer_t *tickTimer;
 static lv_obj_t *otaLabel = nullptr, *otaOverlay = nullptr;
-static uint32_t swStart, swSum = 0, cdEnd, cdSeconds = 300, cdLeft = 300;
+static uint32_t swStart, swSum = 0;
 
 uint32_t accentColor()                            // Farbe der Ringe auch in den Menüs, dort aber immer lesbar
 {
@@ -196,7 +196,7 @@ static void onGesture(lv_event_t *)
     bool side = dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT;
     int from = dir == LV_DIR_LEFT ? 410 : -410;
     lv_obj_t *pressed = lv_indev_get_obj_act();
-    if (alarmRinging()) return;
+    if (alarmRinging() || lockActive()) return;
     if (pressed && lv_obj_check_type(pressed, &lv_roller_class)) return;
     if (side && pressed && lv_obj_check_type(pressed, &lv_slider_class)) return;     // Regler schieben ist kein Zurückwischen
     if (!overlay && toolVisible() && tool->swipe && tool->swipe(dir)) { lv_indev_wait_release(touch); return; }
@@ -222,6 +222,7 @@ void uiWake() { lv_disp_trig_activity(nullptr); }
 
 void uiAlert(const String &title, const String &text)
 {
+    if (lockActive()) return;                     // verdeckt nur das Zifferblatt
     lv_obj_t *o = openOverlay(title.c_str());
     wrapped(o, text.c_str());
     button(o, "OK", onClose);
@@ -492,6 +493,7 @@ void uiChatChanged(uint32_t uid) { if (overlay && overlay == chatOverlay && open
 void uiNewMessage()
 {
     vibrate(VIB_MESSAGE);
+    if (lockActive()) return lockNews();          // nur der Hinweis, ohne Name und Text
     if (!settings.popup) return;
     uiWake();
     // Ist genau dieser Chat offen, die neue Nachricht dort anzeigen
@@ -517,6 +519,8 @@ void uiGoalReached()
 static lv_obj_t *callOverlay = nullptr;
 static bool ringing = false, screenWanted = false;
 void uiWantScreen() { screenWanted = true; }
+bool uiRinging() { return ringing; }
+bool uiOnClock() { return current == T_CLOCK; }
 bool uiInCall() { return ringing || (overlay && overlay == callOverlay); }
 static void onCall(lv_event_t *e)
 {
@@ -605,7 +609,7 @@ void uiNavChanged()
     else lv_obj_add_flag(navEta, LV_OBJ_FLAG_HIDDEN);
     static bool wasActive = false;
     static String lastText;
-    if (active && !wasActive) showPage(T_NAV);
+    if (active && !wasActive && !lockActive()) showPage(T_NAV);
     if (active && (!wasActive || state.navText != lastText)) { uiWake(); vibrate(VIB_SHORT); }
     lastText = state.navText;
     wasActive = active;
@@ -653,26 +657,13 @@ static void onMusic(lv_event_t *e)
     bleSend(String("{\"t\":\"music\",\"n\":\"") + n + "\"}");
 }
 
-// ---------- Stoppuhr und Timer ----------
+// ---------- Stoppuhr ----------
 static void onStopwatch(lv_event_t *)
 {
     if (swRunning) swSum += millis() - swStart; else swStart = millis();
     swRunning = !swRunning;
 }
 static void onStopwatchReset(lv_event_t *) { swRunning = false; swSum = 0; }
-static void onTimerChange(lv_event_t *e)
-{
-    if (cdRunning) return;
-    int v = (int)cdSeconds + (int)(intptr_t)lv_event_get_user_data(e);
-    cdSeconds = cdLeft = constrain(v, 60, 99 * 60);
-}
-static void onTimerStart(lv_event_t *)
-{
-    if (cdRunning) cdLeft = (int32_t)(cdEnd - millis()) > 0 ? (cdEnd - millis()) / 1000 : 0;
-    else cdEnd = millis() + cdLeft * 1000;
-    cdRunning = !cdRunning;
-}
-static void onTimerReset(lv_event_t *) { cdRunning = false; cdLeft = cdSeconds; }
 
 // ---------- WLAN, Dateien, Handy suchen ----------
 static String chosenSsid;
@@ -889,7 +880,7 @@ static void updatePairing()                       // aus tick()
 {
     static int shown = -1;
     int code = blePairCode();
-    if (code != shown && (code < 0 || (screenOn && !ringing && !otaOverlay))) {
+    if (code != shown && (code < 0 || (screenOn && !ringing && !otaOverlay && !lockActive()))) {
         shown = code;
         if (code >= 0) {
             char text[8];
@@ -1136,6 +1127,7 @@ static void buildClock(lv_obj_t *t)
     lv_snapshot_free(dialImage);
     dialImage = nullptr;
     if (picture) lv_img_set_src(fixed(lv_img_create(t)), picture);
+    if (faceBuild(t)) { dial.clear(); return; }
     if (settings.face == FACE_DIGITAL) buildDigital(t);
     else if (settings.face == FACE_SIMPLE) buildSimple(t);
     else buildSport(t, picture);
@@ -1148,6 +1140,7 @@ static void updateClock()
     time_t now = time(nullptr);
     struct tm tm;
     localtime_r(&now, &tm);
+    faceUpdate();
     String status;
     if (bleConnected()) status += LV_SYMBOL_BLUETOOTH "  ";
     if (netStatus() != "nicht verbunden") status += LV_SYMBOL_WIFI "  ";
@@ -1330,6 +1323,35 @@ static void onFace(lv_event_t *e)
     settings.face = (int)(intptr_t)lv_event_get_user_data(e);
     settingsChanged(true);
 }
+static void onOwnFace(lv_event_t *e)
+{
+    settings.custom = (int)(intptr_t)lv_event_get_user_data(e);
+    settings.face = FACE_CUSTOM;
+    settingsChanged(true);
+}
+static lv_obj_t *quietRollers[4];
+static void onQuiet(lv_event_t *)
+{
+    lv_obj_t *o = openOverlay("Ruhezeit");
+    const int minutes[2] = { settings.quietFrom, settings.quietTo };
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *r = row(o);
+        label(r, i ? "bis" : "von");
+        quietRollers[2 * i] = roller(r, 24, minutes[i] / 60);
+        label(r, ":", &font_de_28);
+        quietRollers[2 * i + 1] = roller(r, 60, minutes[i] % 60);
+        for (int k = 0; k < 2; k++) lv_obj_set_width(quietRollers[2 * i + k], 104);
+    }
+    button(o, "Speichern", [](lv_event_t *) {
+        int v[4];
+        for (int i = 0; i < 4; i++) v[i] = lv_roller_get_selected(quietRollers[i]);
+        settings.quietFrom = v[0] * 60 + v[1];
+        settings.quietTo = v[2] * 60 + v[3];
+        settings.quiet = true;
+        closeOverlay();
+        settingsChanged(true);
+    }, nullptr, 320, 0x1E7F3C);
+}
 static void buildSettings()
 {
     static SliderInfo goal = { &settings.goal, 500, "", nullptr };
@@ -1343,14 +1365,26 @@ static void buildSettings()
     toggle("WLAN", &settings.wifi);
     toggle("Nachrichten anzeigen", &settings.popup);
     toggle("Vibration", &settings.vibration);
+    toggle("Ruhezeit", &settings.quiet);
+    char times[40];
+    snprintf(times, sizeof(times), "Ruhe: %02d:%02d bis %02d:%02d", settings.quietFrom / 60, settings.quietFrom % 60, settings.quietTo / 60, settings.quietTo % 60);
+    button(settingsList, times, onQuiet, nullptr, 350);
     slider("Schrittziel", &goal, 1000, 30000);
     toggle("24-Stunden-Format", &settings.hour24);
     toggle("Tempo in mph", &settings.mph);
-    static const char *const FACES[FACE_COUNT] = { "Sport", "Digital", "Schlicht" };
-    lv_obj_t *c = card("Zifferblatt", 126);
-    for (int i = 0; i < FACE_COUNT; i++) {
-        lv_obj_t *b = button(c, FACES[i], onFace, (void *)(intptr_t)i, 102, i == settings.face ? 0x1E7F3C : 0x2A2A2E);
-        lv_obj_align(b, LV_ALIGN_BOTTOM_LEFT, 14 + i * 110, -10);
+    static const char *const FACES[FACE_CUSTOM] = { "Sport", "Digital", "Schlicht", "Termine", "Groß", "Klassisch" };
+    const int count = FACE_CUSTOM + settings.faces.size();          // danach die selbst gestalteten
+    lv_obj_t *c = card("Zifferblatt", 60 + (count + 1) / 2 * 68);
+    for (int i = 0; i < count; i++) {
+        const int own = i - FACE_CUSTOM;
+        const bool chosen = own < 0 ? i == settings.face : settings.face == FACE_CUSTOM && settings.custom == own;
+        String name = own < 0 ? String(FACES[i]) : settings.faces[own].substring(0, max(settings.faces[own].indexOf('|'), 0));
+        lv_obj_t *b = button(c, name.c_str(), own < 0 ? onFace : onOwnFace, (void *)(intptr_t)(own < 0 ? i : own), 155, chosen ? 0x1E7F3C : 0x2A2A2E);
+        lv_obj_align(b, LV_ALIGN_TOP_LEFT, 14 + i % 2 * 167, 52 + i / 2 * 68);
+        lv_obj_t *text = lv_obj_get_child(b, 0);
+        lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(text, 125, 26);
+        lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
     }
     c = card("Farbe", 112);
     for (int i = 0; i < PRESET_COUNT; i++) {
@@ -1370,7 +1404,7 @@ static void buildSettings()
     toggle("Akku", &settings.battery);
     toggle("Nachrichtenzähler", &settings.messages);
     toggle("Datum", &settings.date);
-    wrapped(settingsList, "Hintergrundbild, freie Farben und eigene Schnellantworten: in der Handy-App unter Anpassen.", &font_de_20, 0x888888);
+    wrapped(settingsList, "Hintergrundbild, eigene Zifferblätter, freie Farben, Schnellantworten und PIN-Sperre: in der Handy-App unter Anpassen.", &font_de_20, 0x888888);
     lv_obj_t *note = wrapped(settingsList, "Energiesparen: dunkler, früher aus, WLAN aus, langsamerer Prozessor.", &font_de_20, 0x888888);
     lv_obj_set_width(note, 320);
     lv_obj_update_layout(settingsList);
@@ -1389,10 +1423,12 @@ static const App APPS[] = {
     { "weather", T_TOOL, "Wetter", nullptr, 0x2C8FD6 },                      { "calendar", T_TOOL, "Kalender", "31", 0xB5394E },
     { "camera", T_TOOL, "Kamera", nullptr, 0x4B5563 },                       { "dice", T_TOOL, "Würfel", nullptr, 0x7A4BB0 },
     { "snake", T_TOOL, "Snake", nullptr, 0x2E7D32 },                         { "2048", T_TOOL, "2048", "2k", 0xC46A1B },
+    { "timers", T_TOOL, "Timer", LV_SYMBOL_LOOP, 0x9A5B13 },
 };
 static const Tool *findTool(const char *id)
 {
     if (!strcmp(id, ALARM_TOOL.id)) return &ALARM_TOOL;
+    if (!strcmp(id, TIMERS_TOOL.id)) return &TIMERS_TOOL;
     if (!strcmp(id, SNAKE_TOOL.id)) return &SNAKE_TOOL;
     if (!strcmp(id, MERGE_TOOL.id)) return &MERGE_TOOL;
     for (int i = 0; i < TOOL_COUNT; i++) if (!strcmp(id, TOOLS[i].id)) return &TOOLS[i];
@@ -1507,7 +1543,7 @@ static void buildApps()                           // Auswahl und Reihenfolge ste
 }
 static void updateTopBar()                        // aus tick(): Akku und blauer Punkt, überall ausser auf dem Zifferblatt
 {
-    bool show = overlay || alarmRinging() || current != T_CLOCK, unread = false;
+    bool show = overlay || alarmRinging() || lockActive() || current != T_CLOCK, unread = false;
     for (const Chat &c : state.chats) unread = unread || c.unread;
     for (const Message &m : state.messages) unread = unread || m.unread;
     auto visible = [](lv_obj_t *o, bool on) {
@@ -1541,7 +1577,6 @@ uint32_t uiQuietFor()
 {
     if (screenOn || bootPressed || bootLong || screenWanted || ringing || alarmRinging() || otaOverlay || aiPhase() != AI_IDLE) return 0;
     uint32_t quiet = UINT32_MAX;
-    if (cdRunning) { int32_t rest = cdEnd - millis(); quiet = rest > 0 ? rest : 0; }
     if (time_t due = alarmNext()) { time_t rest = due - time(nullptr); quiet = min(quiet, rest > 0 ? (uint32_t)rest * 1000 : 0u); }
     return quiet;
 }
@@ -1590,6 +1625,7 @@ static void tick(lv_timer_t *)
         screenOn = true;
         uiWake();
         sleepMode(false);
+        if (!sleepAt) lockScreenOn();                       // vorher, damit nichts aufblitzt
         setScreen(true);
         lv_obj_invalidate(lv_scr_act());
     }
@@ -1598,6 +1634,7 @@ static void tick(lv_timer_t *)
         wrapped(openOverlay("Tiefschlaf"), "Zum Aufwecken BOOT 3 Sekunden lang drücken.\n\nAlle 30 Minuten schaut die Uhr kurz nach neuen Nachrichten.");
         overlayLocked = true;
     }
+    if (!sleepAt) lockTick();                               // zuletzt: liegt über allem, was gerade aufging
     if (sleepAt && millis() - sleepAt > 2500 && digitalRead(0)) sleepWanted = true;    // erst nach dem Loslassen
     if (!screenOn && !filesActive()) netEnable(false);
     if (screenOn && time(nullptr) != lastSecond) {
@@ -1611,14 +1648,6 @@ static void tick(lv_timer_t *)
     char buf[16];
     snprintf(buf, sizeof(buf), "%02u:%02u.%u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60), (unsigned)(ms / 100 % 10));
     setText(swLabel, buf);
-    uint32_t left = cdLeft;
-    if (cdRunning) {
-        int32_t rest = cdEnd - millis();
-        left = rest > 0 ? (rest + 999) / 1000 : 0;
-        if (rest <= 0) { cdRunning = false; cdLeft = cdSeconds; uiAlert("Timer", "Die Zeit ist abgelaufen."); vibrate(VIB_ALARM); }
-    }
-    snprintf(buf, sizeof(buf), "%02u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
-    setText(cdLabel, buf);
 }
 
 void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
@@ -1739,14 +1768,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     r = row(p);
     button(r, "Start/Stopp", onStopwatch);
     button(r, "Nullen", onStopwatchReset);
-    label(p, "Timer", &font_de_28, 0x4DA3FF);
-    cdLabel = label(p, "", &font_de_28);
-    r = row(p);
-    button(r, "-1 Min", onTimerChange, (void *)(intptr_t)-60);
-    button(r, "+1 Min", onTimerChange, (void *)(intptr_t)60);
-    r = row(p);
-    button(r, "Start/Pause", onTimerStart, nullptr, 170, 0x1F5FAF);
-    button(r, "Reset", onTimerReset);
+    button(p, "Zu den Timern", [](lv_event_t *) { openTool(&TIMERS_TOOL); }, nullptr, 320, 0x1F5FAF);
 
     p = page(tiles[T_MORE], "Mehr");
     wrapped(p, (String("Version ") + FW_VERSION).c_str());
@@ -1783,4 +1805,5 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     uiNavChanged();
     uiMusicChanged();
     tickTimer = lv_timer_create(tick, 100, nullptr);
+    lockScreenOn();
 }

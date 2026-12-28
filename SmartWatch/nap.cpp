@@ -1,15 +1,16 @@
 // Schlaf bei dunklem Display. Der Speicher bleibt erhalten, Bluetooth ist aus. Geweckt wird durch die BOOT-Taste,
-// einen Anruf (listen.cpp) oder den Timer; alle 5 Minuten holt die Uhr neue Nachrichten vom Handy.
+// einen Anruf (listen.cpp) oder den Timer; alle 5 Minuten holt die Uhr neue Nachrichten vom Handy, in der Ruhezeit alle 30.
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 #include "lvgl_v8_port.h"
 #include "app.h"
 
 static const gpio_num_t BOOT = GPIO_NUM_0;
-static const uint32_t CHECK_EVERY = 5 * 60 * 1000, LISTEN_EVERY = 5000;                    // Millisekunden
+static const uint32_t CHECK_EVERY = 5 * 60 * 1000, CHECK_QUIET = 30 * 60 * 1000, LISTEN_EVERY = 5000;      // Millisekunden
 static const uint32_t FIND_PHONE = 25000, GREETING = 20000, QUIET = 3000, MAX_VISIT = 45000;
 static unsigned naps = 0;
 unsigned napCount() { return naps; }
+static uint32_t checkEvery() { return quietTime() ? CHECK_QUIET : CHECK_EVERY; }
 
 static uint32_t quietFor()                        // 0 = nicht schlafen
 {
@@ -40,9 +41,9 @@ static bool doze(uint32_t ms)                     // false = doch nicht geschlaf
     return true;
 }
 
-static void phoneOff()                            // abmelden, dann merkt sich das Handy Neues bis zum nächsten Mal
+static void phoneOff(uint32_t every)              // abmelden, dann merkt sich das Handy Neues bis zum nächsten Mal
 {
-    bleSend("{\"t\":\"nap\"}");
+    bleSend("{\"t\":\"nap\",\"m\":" + String((unsigned long)(every / 60000)) + "}");      // so viele Minuten höchstens
     for (uint32_t start = millis(); bleConnected() && millis() - start < 500; delay(5)) blePoll();
     if (!bleEnd()) ESP.restart();                 // sollte nie vorkommen; sonst bliebe die Uhr ohne Verbindung
 }
@@ -86,15 +87,17 @@ void napPoll()
     if (!displayOff || !digitalRead(BOOT) || uiTest || Serial.isPlugged() || !quietFor()) busyAt = millis();
     if (millis() - busyAt < 1000) return;
 
-    phoneOff();
+    uint32_t every = checkEvery();
+    phoneOff(every);
     bool listening = listenBegin();
     uint32_t checkedAt = millis();
     while (displayOff && !Serial.isPlugged() && !pressed()) {
         uint32_t quiet = quietFor(), sinceCheck = millis() - checkedAt;
         bool call = false;
         if (!quiet) { delay(10); continue; }      // Timer abgelaufen, vibriert noch ...
-        if (sinceCheck < CHECK_EVERY) {
-            if (!doze(min(min(quiet, LISTEN_EVERY), CHECK_EVERY - sinceCheck))) continue;
+        every = min(every, checkEvery());         // Ruhezeit vorbei: wieder öfter. Beginnt sie erst, bleibt es beim Versprochenen
+        if (sinceCheck < every) {
+            if (!doze(min(min(quiet, LISTEN_EVERY), every - sinceCheck))) continue;
             if (pressed()) break;
             call = listening && listenForCall();
             if (!call) continue;
@@ -102,9 +105,10 @@ void napPoll()
         if (listening) listenEnd();
         visit();
         if (!displayOff) break;                   // Anruf oder BOOT: verbunden bleiben
-        phoneOff();
+        every = checkEvery();
+        phoneOff(every);
         listening = listenBegin();
-        if (!call) checkedAt = millis();
+        checkedAt = millis();
     }
     if (listening) listenEnd();
     if (!bleBegin()) ESP.restart();

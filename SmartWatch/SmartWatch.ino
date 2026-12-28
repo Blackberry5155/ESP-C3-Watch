@@ -75,6 +75,7 @@ static void batteryTimer(lv_timer_t *)
     if (pmuRead(0x01, v)) state.charging = ((v >> 5) & 0x03) == 1;
     if (!pmuRead(0xA4, v) || v > 100) return;
     state.battery = v;
+    batteryLog(v, state.charging);
     if (state.charging || v >= 23) warned = false;            // etwas Abstand, damit es an der Grenze nicht wiederholt
     else if (v < 20 && !warned) warned = vibrate(VIB_BATTERY);
 }
@@ -119,6 +120,7 @@ void setup()
     vibrateBegin();
     batteryTimer(nullptr);
     if (stepsBegin()) lv_timer_create([](lv_timer_t *) { stepsPoll(); }, 3000, nullptr);
+    lockBegin();
     uiBegin(screenPower, brightness);
     sleepShowMissed();
     lvgl_port_unlock();

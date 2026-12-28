@@ -10,11 +10,12 @@ static const struct { const char *name; bool Settings::*value; } FLAGS[] = {
     { "hour24", &Settings::hour24 }, { "mph", &Settings::mph }, { "saver", &Settings::saver }, { "wifi", &Settings::wifi },
     { "popup", &Settings::popup }, { "vibration", &Settings::vibration }, { "seconds", &Settings::seconds }, { "digital", &Settings::digital },
     { "steps", &Settings::steps }, { "weather", &Settings::weather }, { "battery", &Settings::battery }, { "messages", &Settings::messages },
-    { "date", &Settings::date },
+    { "date", &Settings::date }, { "quiet", &Settings::quiet }, { "lockWake", &Settings::lockWake },
 };
 static const struct { const char *name; int Settings::*value; int lo, hi; } NUMBERS[] = {
     { "brightness", &Settings::brightness, 10, 100 }, { "timeout", &Settings::timeout, 10, 300 }, { "goal", &Settings::goal, 1000, 30000 },
     { "face", &Settings::face, 0, FACE_COUNT - 1 }, { "dim", &Settings::dim, 0, 80 },
+    { "quietFrom", &Settings::quietFrom, 0, 1439 }, { "quietTo", &Settings::quietTo, 0, 1439 }, { "custom", &Settings::custom, 0, (int)MAX_FACES - 1 },
 };
 static const struct { const char *name; uint32_t Settings::*value; } COLORS[] = {
     { "hands", &Settings::hands }, { "rings", &Settings::rings }, { "text", &Settings::text },
@@ -32,7 +33,7 @@ bool sdMount()
 }
 
 // Listen: getrennt durch Zeilenende (Handy) oder Tabulator (Datei)
-static std::vector<String> split(const String &all, size_t most)
+static std::vector<String> split(const String &all, size_t most, size_t longest = MAX_REPLY)
 {
     std::vector<String> parts;
     String one;
@@ -40,8 +41,8 @@ static std::vector<String> split(const String &all, size_t most)
         char c = i < all.length() ? all[i] : '\n';
         if (c != '\n' && c != '\t') { if ((uint8_t)c >= 32) one += c; continue; }
         one.trim();
-        if (one.length() > MAX_REPLY) {           // nicht mitten in einem Umlaut abschneiden
-            unsigned end = MAX_REPLY;
+        if (one.length() > longest) {             // nicht mitten in einem Umlaut abschneiden
+            unsigned end = longest;
             while (end && ((uint8_t)one[end] & 0xC0) == 0x80) end--;
             one = one.substring(0, end);
         }
@@ -76,6 +77,31 @@ static void setNotes(const String &all)           // "0Text" oder "1Text", 1 = e
     for (const String &one : split(all, MAX_NOTES))
         if (one.length() > 1 && (one[0] == '0' || one[0] == '1')) settings.notes.push_back({ one[0] == '1', one.substring(1) });
 }
+static void setTimers(const String &all)         // "Sekunden:Name"
+{
+    settings.timers.clear();
+    for (const String &one : split(all, MAX_TIMERS)) {
+        int colon = one.indexOf(':'), seconds = one.toInt();
+        if (colon > 0 && seconds > 0 && seconds < 24 * 3600) settings.timers.push_back({ seconds, one.substring(colon + 1) });
+    }
+}
+static void setRunning(const String &all)         // "Ende:Rest:Name", nur in der Datei
+{
+    settings.running.clear();
+    for (const String &one : split(all, MAX_TIMERS)) {
+        long end; int left, used = 0;
+        if (sscanf(one.c_str(), "%ld:%d:%n", &end, &left, &used) == 2 && used) settings.running.push_back({ (time_t)end, left, one.substring(used) });
+    }
+}
+bool quietTime()
+{
+    time_t now = time(nullptr);
+    if (!settings.quiet || now < 1700000000) return false;
+    struct tm c;
+    localtime_r(&now, &c);
+    int minute = c.tm_hour * 60 + c.tm_min, from = settings.quietFrom, to = settings.quietTo;
+    return from <= to ? minute >= from && minute < to : minute >= from || minute < to;
+}
 bool settingsSet(const String &k, const String &v)
 {
     for (auto &f : FLAGS) if (k == f.name) { settings.*f.value = v == "true" || v.toInt(); return true; }
@@ -96,6 +122,9 @@ bool settingsSet(const String &k, const String &v)
     if (k == "apps") { setApps(v); return true; }
     if (k == "alarms") { setAlarms(v); return true; }
     if (k == "notes") { setNotes(v); return true; }
+    if (k == "timers") { setTimers(v); return true; }
+    if (k == "running") { setRunning(v); return true; }
+    if (k == "faces") { settings.faces = split(v, MAX_FACES, MAX_FACE); return true; }
     if (k == "accent") {                          // Datei von einer Version vor 2.3.0
         settings.hands = settings.rings = PRESETS[constrain((int)v.toInt(), 0, PRESET_COUNT - 1)];
         return true;
@@ -121,6 +150,18 @@ static std::vector<String> noteLines()
     for (const Note &n : settings.notes) l.push_back((n.done ? "1" : "0") + n.text);
     return l;
 }
+static std::vector<String> timerLines()
+{
+    std::vector<String> l;
+    for (const Timer &t : settings.timers) l.push_back(String(t.seconds) + ":" + t.name);
+    return l;
+}
+static std::vector<String> runningLines()
+{
+    std::vector<String> l;
+    for (const Running &r : settings.running) l.push_back(String((long)r.end) + ":" + String(r.left) + ":" + r.name);
+    return l;
+}
 
 void settingsLoad()
 {
@@ -144,7 +185,8 @@ bool settingsSave()
     for (auto &n : NUMBERS) all += String(n.name) + "=" + String(settings.*n.value) + "\n";
     for (auto &c : COLORS) all += String(c.name) + "=" + colorText(settings.*c.value) + "\n";
     all += "bg=" + settings.bg + "\nreplies=" + joined(settings.replies, '\t') + "\napps=" + joined(settings.apps, '\t') +
-           "\nalarms=" + joined(alarmLines(), '\t') + "\nnotes=" + joined(noteLines(), '\t') + "\n";
+           "\nalarms=" + joined(alarmLines(), '\t') + "\nnotes=" + joined(noteLines(), '\t') +
+           "\ntimers=" + joined(timerLines(), '\t') + "\nrunning=" + joined(runningLines(), '\t') + "\nfaces=" + joined(settings.faces, '\t') + "\n";
     File f = SD_MMC.open(TEMP_NAME, FILE_WRITE);
     if (!f) return false;
     bool ok = f.write((const uint8_t *)all.c_str(), all.length()) == all.length();
@@ -161,6 +203,7 @@ String settingsJson()
     for (auto &n : NUMBERS) j += String(",\"") + n.name + "\":" + String(settings.*n.value);
     for (auto &c : COLORS) j += String(",\"") + c.name + "\":\"" + colorText(settings.*c.value) + "\"";
     return j + ",\"bg\":\"" + settings.bg + "\",\"replies\":" + jsonQuote(joined(settings.replies, '\n')) + ",\"apps\":" + jsonQuote(joined(settings.apps, '\n')) +
-           ",\"alarms\":" + jsonQuote(joined(alarmLines(), '\n')) + ",\"notes\":" + jsonQuote(joined(noteLines(), '\n')) + "}";
+           ",\"alarms\":" + jsonQuote(joined(alarmLines(), '\n')) + ",\"notes\":" + jsonQuote(joined(noteLines(), '\n')) +
+           ",\"timers\":" + jsonQuote(joined(timerLines(), '\n')) + ",\"faces\":" + jsonQuote(joined(settings.faces, '\n')) + "}";
 }
 void settingsReport() { if (state.phoneApp) bleSend(settingsJson()); }

@@ -28,6 +28,8 @@ def build(ttf, out, name, size, cps, fallback):
     fb = "&" + fallback if fallback else "NULL"
     with open(os.path.join(out, name + ".c"), "w", encoding="utf-8") as f:
         f.write("// Automatisch erzeugt von tools/make_fonts.py (Montserrat, SIL Open Font License)\n#include <lvgl.h>\n\n")
+        if fallback and "de_" in fallback:
+            f.write("LV_FONT_DECLARE(%s);\n\n" % fallback)
         f.write("static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {\n")
         for i in range(0, len(bitmap), 20):
             f.write(" " + ",".join("0x%02x" % b for b in bitmap[i:i + 20]) + ",\n")
@@ -47,5 +49,6 @@ def build(ttf, out, name, size, cps, fallback):
 ttf, out = sys.argv[1], sys.argv[2]
 build(ttf, out, "font_de_20", 20, TEXT, "lv_font_montserrat_20")
 build(ttf, out, "font_de_28", 28, TEXT, "lv_font_montserrat_28")
+build(ttf, out, "font_de_44", 44, TEXT, "font_de_28")
 build(ttf, out, "font_digits_110", 110, DIGITS, None)
 build(ttf, out, "font_digits_56", 56, DIGITS, None)

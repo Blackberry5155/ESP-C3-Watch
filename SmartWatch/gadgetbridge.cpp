@@ -217,7 +217,9 @@ void gbSetTime(const std::string &line)
     if (t != std::string::npos) {
         state.timeAt = millis();
         struct timeval tv = { (time_t)strtoul(line.c_str() + t + 8, nullptr, 10), 0 };
+        time_t before = time(nullptr);
         if (tv.tv_sec > 1700000000) settimeofday(&tv, nullptr);
+        if (tv.tv_sec > 1700000000 && before < 1700000000) timersShift(tv.tv_sec - before);
     }
 }
 static bool isMaps(Fields &f) { return f["src"] == "Maps" || f["src"] == "Google Maps"; }
@@ -318,12 +320,19 @@ void gbHandleLine(const std::string &line)
         state.phoneApp = true;
         stepsReport();
         settingsReport();
+        lockReport();
+        stepDaysReport();
+        batteryReport();
         contactsCheck(f["contacts"]);
     } else if (type == "contactsEnd") {
         contactsFinish(f["r"], f["n"].toInt());
     } else if (type == "config") {
         for (auto &field : f) if (field.first != "t") settingsSet(field.first.c_str(), field.second);
         uiSettingsChanged();
+    } else if (type == "lock") {
+        lockCommand(f["salt"], f["hash"], f.count("hash"), f["lost"]);
+    } else if (type == "batteryAck") {
+        batteryDrop(strtoul(f["at"].c_str(), nullptr, 10));
     } else if (type == "images") {
         backgroundKeep(f["keep"]);
     } else if (type == "sent") {

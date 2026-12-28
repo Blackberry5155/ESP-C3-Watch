@@ -52,6 +52,7 @@ bool vibrating() { return active != VIB_STOP || (task && digitalRead(MOTOR)); }
 bool vibrate(Vibration v)
 {
     if (!task || (v != VIB_STOP && v != VIB_WAKE && !settings.vibration)) return false;    // der Wecker weckt immer
+    if ((v == VIB_SHORT || v == VIB_MESSAGE || v == VIB_BATTERY) && quietTime()) return false;
     if ((active == VIB_CALL || active == VIB_WAKE) && (v == VIB_SHORT || v == VIB_MESSAGE || v == VIB_BATTERY)) return false;   // die gehen vor
     if (active == VIB_BATTERY && (v == VIB_SHORT || v == VIB_MESSAGE)) return false;                    // zu Ende zählen lassen
     xTaskNotify(task, v, eSetValueWithOverwrite);

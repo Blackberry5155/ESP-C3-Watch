@@ -23,6 +23,8 @@ void uiWantScreen();                              // schaltet das Display ein
 void uiForceBrightness(int percent);              // -1 = wie eingestellt
 void uiDarkBattery(bool dark);                    // Akkuanzeige auf hellem Grund
 bool uiInCall();                                  // es klingelt oder die Anrufanzeige ist offen
+bool uiRinging();                                 // ein Anruf klingelt gerade
+bool uiOnClock();                                 // das Zifferblatt ist die aktuelle Seite
 void uiOpenApps();
 void uiRebuildTool();                             // die offene App neu aufbauen; nicht aus ihren eigenen Ereignissen
 
@@ -38,9 +40,19 @@ struct Tool {
 };
 extern const Tool TOOLS[];                        // tools.cpp
 extern const int TOOL_COUNT;
-extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL;
+extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL;
 
 // Wecker (alarm.cpp)
 void alarmTick();                                 // aus tick()
 bool alarmRinging();
 void alarmSnooze();
+lv_obj_t *roller(lv_obj_t *parent, int count, int selected);     // Zahlen von 00 an
+
+// Timer (timers.cpp)
+time_t timersNext();                              // wann der nächste abläuft; 0 = keiner
+bool timersTake(String &name);                    // ein abgelaufener wird aus der Liste genommen
+bool timersStart(int seconds, const String &name);
+
+// Zifferblätter aus Elementen (face.cpp)
+bool faceBuild(lv_obj_t *t);
+void faceUpdate();
