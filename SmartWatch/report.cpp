@@ -7,7 +7,7 @@ volatile uint32_t loopAt = 0;
 static const uint32_t HANGS = 30000, HANGS_SLEEP = 8000;                 // Millisekunden
 static const uint32_t MARK = 0x4A46E201;
 RTC_NOINIT_ATTR static uint32_t hung;             // übersteht den Neustart
-static String text;
+static String text, last;
 static bool odd = false;
 
 void reportBegin()
@@ -16,11 +16,16 @@ void reportBegin()
         "Wachhund (Task)", "Wachhund", "Tiefschlaf", "Spannung zu tief", "SDIO", "USB" };
     int reason = esp_reset_reason();
     text = String("Start: ") + (reason < (int)(sizeof(NAMES) / sizeof(*NAMES)) ? String(NAMES[reason]) : String(reason));
-    if (hung == MARK) text += ", Uhr hing";
+    static const char *const WHY[] = { "Uhr hing", "Bluetooth ging nicht aus", "Bluetooth ging nicht an" };
+    bool known = hung - MARK < 3;
+    if (known) text += String(", ") + WHY[hung - MARK];
     String note = sleepNote(odd);
     if (note.length()) text += ", " + note;
     hung = 0;
+    odd = odd || known || (reason >= ESP_RST_PANIC && reason <= ESP_RST_WDT) || reason == ESP_RST_BROWNOUT;
+    last = text;
     if (esp_core_dump_image_check() != ESP_OK) return;
+    odd = true;
     esp_core_dump_summary_t *s = (esp_core_dump_summary_t *)calloc(1, sizeof(*s));
     if (s && esp_core_dump_get_summary(s) == ESP_OK) {
         char part[48];
@@ -32,13 +37,20 @@ void reportBegin()
     }
     free(s);
     esp_core_dump_image_erase();
+    last = text;
+}
+String reportLast() { return last; }
+void reportRestart(uint32_t why)
+{
+    hung = MARK + why;
+    ESP.restart();
 }
 
 static void showOdd()                             // nach einem ungewollten Start; mit PIN erst nach dem Entsperren
 {
     if (!odd || lockActive()) return;
     odd = false;
-    uiAlert("Start statt Schlaf", "Bitte abfotografieren:\n" + String(FW_VERSION) + " " + text.substring(0, 330));
+    uiAlert("Ungewollter Neustart", "Bitte abfotografieren:\n" + String(FW_VERSION) + " " + last.substring(0, 330));
 }
 
 void reportSend()
@@ -55,7 +67,6 @@ void reportWatch(bool screenOn)
     if (screenOn) showOdd();
     if (!screenOn || filesActive() || otaPercent() >= 0 || now - loopAt < 1000) { since = now; return; }
     if (now - since < (sleepWanted ? HANGS_SLEEP : HANGS)) return;
-    hung = MARK;
     if (sleepWanted) sleepPlan();
-    ESP.restart();
+    reportRestart(WHY_HANG);
 }

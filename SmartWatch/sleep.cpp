@@ -18,8 +18,8 @@ RTC_DATA_ATTR static time_t nextCheck = 0;
 RTC_DATA_ATTR static uint16_t used = 0;
 RTC_DATA_ATTR static char stash[6000];            // Mitteilungen: Uhrzeit, Länge, Zeile vom Handy
 // Übersteht auch einen Neustart oder Absturz; nach dem Einschalten steht Zufälliges darin, darum die Kennzahlen
-enum : uint32_t { WANTED = 0x5C81AF01, ASLEEP = 0x5C81AF02 };
-RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration, planAlarm, planQuiet, step, since;       // planAlarm: Zeit des nächsten Weckers, 0 = keiner
+enum : uint32_t { WANTED = 0x5C81AF01, ASLEEP = 0x5C81AF02, CAUSE = 0x5C81B000 };
+RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration, planAlarm, planQuiet, step, since, firstReset;       // planAlarm: Zeit des nächsten Weckers, 0 = keiner
 struct Head { uint32_t at; uint16_t length; } __attribute__((packed));
 
 static void keep(const std::string &line)
@@ -67,6 +67,7 @@ static void powerDown(uint64_t us)
     esp_sleep_enable_ext0_wakeup(BOOT, 0);
     esp_sleep_enable_timer_wakeup(us);
     Serial.flush();
+    if (step == 6) step = 7;
     esp_deep_sleep_start();
 }
 static void sleepUntilCheck()
@@ -137,7 +138,9 @@ static void afterRestart(int reason)
     wantVibration = planVibration != 0;
     nextCheck = time(nullptr) + CHECK_EVERY;
     pinMode(MOTOR, OUTPUT);
-    step = 8;
+    firstReset = CAUSE + reason;
+    pinMode(BOOT, INPUT_PULLUP);                  // noch gedrückt? Sonst weckte die Taste sofort wieder
+    for (uint32_t start = millis(); !digitalRead(BOOT) && millis() - start < 20000;) delay(10);
     sleepUntilCheck();
 }
 void sleepResume()
@@ -177,11 +180,17 @@ void sleepPlan()
 // Merkt es sich zusätzlich im Flash: Das übersteht auch einen Stromausfall, dann gilt „plan“ nicht mehr
 void sleepAnnounced()
 {
-    step = 0;
-    since = time(nullptr);
+    step = 1;
     sleepPlan();
+}
+void sleepHolding(bool on)
+{
+    step = firstReset = 0;
+    since = time(nullptr);
     Preferences p;
-    if (p.begin("sleep")) { p.putBool("on", true); p.end(); }
+    if (!p.begin("sleep")) return;
+    if (on) p.putBool("on", true); else p.remove("on");
+    p.end();
 }
 String sleepNote(bool &odd)
 {
@@ -190,10 +199,12 @@ String sleepNote(bool &odd)
     if (wanted) p.remove("on");
     p.end();
     odd = false;
+    uint32_t first = firstReset - CAUSE;               // schlief erst nach einem Absturz ein
+    firstReset = 0;
     if (!wanted && !failed && !woke) return "";
     long slept = (long)((uint32_t)time(nullptr) - since);
-    odd = !woke || (!strcmp(woke, "Wecker") && slept < 60);
-    return String(woke ? woke : "statt Tiefschlaf") + ", Schritt " + String((unsigned)step) + ", nach " + String(slept) + " s, Weckgrund " +
+    odd = !woke || first < 20 || (!strcmp(woke, "Wecker") && slept < 60);
+    return (first < 20 ? "davor Startgrund " + String((unsigned)first) + ", " : String()) + String(woke ? woke : "statt Tiefschlaf") + ", Schritt " + String((unsigned)step) + ", nach " + String(slept) + " s, Weckgrund " +
            String((int)esp_sleep_get_wakeup_cause());
 }
 // Direkt in den Tiefschlaf, ohne Neustart. Bluetooth wird nur getrennt und nicht abgebaut: Der Tiefschlaf schaltet den
@@ -202,7 +213,6 @@ void sleepNow(void (*screenPower)(bool))
 {
     lvgl_port_lock(-1);                           // wird nicht mehr freigegeben
     sleepPlan();
-    step = 1;
     screenPower(false);
     step = 2;
     stepsSleep();

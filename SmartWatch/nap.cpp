@@ -45,14 +45,14 @@ static void phoneOff(uint32_t every)              // abmelden, dann merkt sich d
 {
     bleSend("{\"t\":\"nap\",\"m\":" + String((unsigned long)(every / 60000)) + "}");      // so viele Minuten höchstens
     for (uint32_t start = millis(); bleConnected() && millis() - start < 500; delay(5)) blePoll();
-    if (!bleEnd()) ESP.restart();                 // sollte nie vorkommen; sonst bliebe die Uhr ohne Verbindung
+    if (!bleEnd()) reportRestart(WHY_BLE_OFF);                 // sollte nie vorkommen; sonst bliebe die Uhr ohne Verbindung
 }
 
 // Kurz verbinden: Neues holen, oder bei einem Anruf abwarten, was das Handy meldet. Danach ist Bluetooth noch an
 static void visit()
 {
     bleShortVisit = true;
-    if (!bleBegin()) ESP.restart();
+    if (!bleBegin()) reportRestart(WHY_BLE_ON);
     uint32_t start = millis(), connectedAt = 0;
     while (displayOff && millis() - start < MAX_VISIT) {
         blePoll();
@@ -111,7 +111,7 @@ void napPoll()
         checkedAt = millis();
     }
     if (listening) listenEnd();
-    if (!bleBegin()) ESP.restart();
+    if (!bleBegin()) reportRestart(WHY_BLE_ON);
     if (bleConnected()) bleHello();               // war nur kurz angemeldet
     busyAt = millis();
 }

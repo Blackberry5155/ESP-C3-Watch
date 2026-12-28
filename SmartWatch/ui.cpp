@@ -1563,14 +1563,16 @@ static void updateTopBar()                        // aus tick(): Akku und blauer
 
 // ---------- Takt: Anzeige, Timer, Display aus ----------
 static volatile bool bootPressed = false, bootLong = false;
+static volatile uint16_t bootFor = 0;             // so lange ist BOOT schon gedrückt, in 20 ms
 static void pollBoot(void *)                      // alle 20 ms, unabhängig von LVGL: auch kurzes Drücken zählt
 {
     static uint8_t history = 0;                   // 1 = losgelassen; beim Aufwecken ist die Taste noch gedrückt
     static uint16_t held = 0;                     // 0 = kein gültiger Druck
     history = history << 1 | digitalRead(0);
-    if ((history & 0x0F) == 0x0C) { bootPressed = true; held = 1; }   // zweimal los, dann zweimal gedrückt
+    if ((history & 0x0F) == 0x0C) { bootFor = held = 1; bootPressed = true; }   // zweimal los, dann zweimal gedrückt
     else if (history & 1) held = 0;
     else if (held && held++ == BOOT_HOLD_MS / 20) bootLong = true;
+    bootFor = held;
 }
 void uiBootButton() { bootPressed = true; }
 uint32_t uiQuietFor()
@@ -1581,6 +1583,7 @@ uint32_t uiQuietFor()
     return quiet;
 }
 
+static lv_obj_t *holdHint;
 static void tick(lv_timer_t *)
 {
     static uint32_t lastSecond = 0;
@@ -1608,6 +1611,18 @@ static void tick(lv_timer_t *)
         if (millis() - phoneAt > 10000) uiCall("end", "");  // Handy weg: das Ende kommt nicht mehr
     }
     if (toggle && alarmRinging()) { alarmSnooze(); toggle = false; }
+    // Ausschalten erst beim Loslassen: So sieht man beim Halten, was passiert
+    static bool offLater = false, holding = false;
+    if (toggle && screenOn) { offLater = true; toggle = false; }
+    if (offLater && !screenOn) offLater = false;
+    if (announce) offLater = false;
+    if (offLater) { if (bootFor) uiWake(); else { toggle = true; offLater = false; } }
+    bool hold = screenOn && !sleepAt && !announce && bootFor > 50;
+    if (hold != holding) {
+        holding = hold;
+        if (hold || !announce) sleepHolding(hold);
+        if (hold) lv_obj_clear_flag(holdHint, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(holdHint, LV_OBJ_FLAG_HIDDEN);
+    }
     alarmTick();
     if (alarmRinging()) uiWake();
     if (screenWanted && !screenOn) toggle = true;
@@ -1679,6 +1694,10 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_obj_set_style_bg_color(lblTopBattery, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(lblTopBattery, LV_OPA_70, 0);       // die App-Liste läuft darunter durch
     newDot = box(lv_layer_sys(), 14, 14, 7, 0x2F9BFF, 0, 0);
+    holdHint = box(lv_layer_sys(), 340, 64, 32, 0x2A2A2A, 0, 0);
+    lv_obj_align(holdHint, LV_ALIGN_BOTTOM_MID, 0, -30);
+    lv_obj_center(label(holdHint, "Weiter halten: Tiefschlaf"));
+    lv_obj_add_flag(holdHint, LV_OBJ_FLAG_HIDDEN);
 
     buildClock(tiles[T_CLOCK]);
 
@@ -1772,6 +1791,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
 
     p = page(tiles[T_MORE], "Mehr");
     wrapped(p, (String("Version ") + FW_VERSION).c_str());
+    wrapped(p, reportLast().substring(0, 330).c_str());
     wifiLabel = wrapped(p, "", &font_de_20, 0xBBBBBB);
     button(p, LV_SYMBOL_BLUETOOTH " Handy koppeln", onPair, nullptr, 340);
     button(p, LV_SYMBOL_WIFI " WLAN verbinden", onWifi, nullptr, 340);

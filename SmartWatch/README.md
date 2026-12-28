@@ -28,7 +28,7 @@ Nach einem Neustart des Handys einmal entsperren. Wetter kommt von open-meteo.co
 - Anruf, Tastatur, Aufnahme und Update lassen sich nicht wegwischen, dort die Tasten benutzen.
 - Oben rechts steht der Akku (auf dem Zifferblatt links im Ring), links davon ein blauer Punkt, solange etwas ungelesen ist.
 
-Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen und Nachrichten schalten es nicht ein, nur ein eingehender Anruf und der Wecker.
+Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen und Nachrichten schalten es nicht ein, nur ein eingehender Anruf und der Wecker. Beim Ausschalten geht das Display beim Loslassen aus. Unter **Mehr** steht, warum die Uhr zuletzt gestartet ist.
 
 ### Schlaf bei dunklem Display
 - Sobald das Display aus ist, schläft die Uhr und trennt Bluetooth. BOOT weckt sie sofort, das Handy ist nach einigen Sekunden wieder verbunden, am schnellsten bei geöffneter App. Verlauf, Timer und Schritte laufen weiter.
@@ -39,7 +39,7 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 - Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild ankommt, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
 
 ### Tiefschlaf
-- **Einschlafen:** BOOT 3 Sekunden halten und loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
+- **Einschlafen:** BOOT halten. Nach 1 Sekunde steht „Weiter halten“, nach 3 Sekunden „Tiefschlaf“: dann loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
 - Im Tiefschlaf ist alles aus ausser dem Wecker: keine Anrufe, kein Timer, keine Schritte. Der bisherige Chatverlauf geht verloren, die Kontakte bleiben.
 - Alle 30 Minuten verbindet sich die Uhr für höchstens 1½ Minuten mit dem Handy und vibriert, wenn es neue Mitteilungen gibt. Diese stehen nach dem Aufwecken unter Nachrichten.
 - Die Handy-App hebt dafür die 10 neuesten Mitteilungen auf.
