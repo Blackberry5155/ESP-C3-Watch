@@ -80,6 +80,7 @@ lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *use
     lv_obj_set_style_radius(b, 30, 0);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
     lv_obj_center(label(b, text));
+    pressable(b);
     return b;
 }
 lv_obj_t *page(lv_obj_t *parent, const char *title)
@@ -114,55 +115,150 @@ lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font, uin
 static lv_obj_t *chatOverlay = nullptr, *messageOverlay = nullptr, *photoOverlay = nullptr;     // gleich overlay, wenn gerade das offen ist
 static bool photoBack();
 bool overlayLocked = false;                       // Wischen schliesst sie nicht (Anruf, Tastatur, Aufnahme, Update)
+
+// Übergänge: Seiten und Überlagerungen wechseln sofort. Vor dem nächsten Bild schaut settle(), was vorher und was nachher
+// zuoberst war, und zeigt den Weg dazwischen. So darf man in einem Ereignis mehrmals schliessen und öffnen.
+static lv_obj_t *leaving = nullptr, *entering = nullptr;      // altes Vollbild (wird noch gelöscht), neues Vollbild
+static int pageFrom = -1;                         // Seite, die vorher sichtbar war
+static Way pageWay = STILL, enterWay = STILL, leaveWay = STILL, nextWay = STILL, cameBy = STILL;
+static bool goingBack = false, lockedMove = false;
+static lv_img_dsc_t oldPage;                      // Bild einer App, die beim Verlassen ihren Speicher freigibt
+static lv_area_t growFrom;
+static uint32_t growColor;
+static lv_timer_t *settleTimer = nullptr;
+static void updateCpu();
+static void onlyCurrent();
+bool uiMayMove() { return screenOn && !settings.saver; }
+void uiBack() { goingBack = true; }
+
+static MotionPose poseOf(Way way)
+{
+    const MotionPose full = { 0, 0, 410, 502, 60 };               // die Ecken des Displays sind ohnehin rund
+    MotionPose p = full;
+    switch (way) {
+    case FROM_RIGHT: case TO_RIGHT: p.x = 410; break;
+    case FROM_LEFT: p.x = -410; break;
+    case FROM_TOP: case TO_TOP: p.y = -502; break;
+    case FROM_BOTTOM: case TO_BOTTOM: p.y = 502; break;
+    case GROW: p = { growFrom.x1, growFrom.y1, lv_area_get_width(&growFrom), lv_area_get_height(&growFrom), lv_area_get_width(&growFrom) / 2 }; break;
+    default: break;
+    }
+    return p;
+}
+static void arrive()                              // Ende eines Übergangs, bei dem Neues über das Alte kommt
+{
+    if (entering) lv_obj_clear_flag(entering, LV_OBJ_FLAG_HIDDEN);
+    if (leaving) lv_obj_del(leaving);
+    entering = leaving = nullptr;
+    lv_obj_clear_flag(tiles[current], LV_OBJ_FLAG_HIDDEN);
+    onlyCurrent();
+}
+static void settle(lv_timer_t *)
+{
+    lv_timer_del(settleTimer);
+    settleTimer = nullptr;
+    const bool turned = pageFrom >= 0 && pageFrom != current;
+    Way way = entering ? enterWay : turned && pageWay ? pageWay : leaving ? leaveWay : STILL;
+    if (!uiMayMove() || (lockActive() && !lockedMove)) way = STILL;
+    lv_img_dsc_t image = {};
+    if (way != STILL) {
+        setCpuFrequencyMhz(240);                                  // nicht erst beim nächsten Takt
+        const bool out = way >= TO_RIGHT;
+        const MotionPose full = poseOf(STILL);
+        if (out) {
+            const bool saved = !leaving && turned && pageFrom == T_TOOL && oldPage.data;
+            lv_obj_t *old = leaving ? leaving : turned ? tiles[pageFrom] : nullptr;
+            if (saved) { image = oldPage; oldPage = {}; }
+            if (saved || (old && motionTake(old, image))) {
+                arrive();
+                motionStart(image, full, poseOf(way), 260, nullptr);
+            } else arrive();
+        } else if (motionTake(entering ? entering : tiles[current], image)) {
+            if (entering) lv_obj_add_flag(entering, LV_OBJ_FLAG_HIDDEN);
+            if (turned) {                                         // die alte Seite bleibt darunter stehen
+                lv_obj_clear_flag(tiles[pageFrom], LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_flag(tiles[current], LV_OBJ_FLAG_HIDDEN);
+            }
+            motionStart(image, poseOf(way), full, way == GROW ? 300 : 260, arrive, way == GROW ? (int)growColor : -1);
+        } else arrive();
+        updateCpu();
+    } else arrive();
+    if (oldPage.data) { free((void *)oldPage.data); oldPage = {}; }
+    pageFrom = -1;
+    pageWay = enterWay = leaveWay = nextWay = STILL;
+    goingBack = lockedMove = false;
+}
+static void plan()
+{
+    motionFinish();                                               // ein laufender Übergang ist damit fertig
+    if (!settleTimer) settleTimer = lv_timer_create(settle, 0, nullptr);      // neue Timer kommen vor dem Zeichnen dran
+}
+void uiEnter(lv_obj_t *full, Way way)
+{
+    plan();
+    entering = full;
+    enterWay = way;
+    lockedMove = true;
+}
+void uiLeave(lv_obj_t *full, Way way, bool locked)
+{
+    plan();
+    if (full == entering) entering = nullptr;
+    if (leaving) { lv_obj_del_async(full); return; }              // war noch gar nie zu sehen
+    leaving = full;
+    leaveWay = way;
+    lockedMove = lockedMove || locked;
+}
 void closeOverlay()
 {
     overlayLocked = false;
     chatOverlay = messageOverlay = photoOverlay = nullptr;
-    if (overlay) { lv_obj_del_async(overlay); overlay = nullptr; }
+    if (!overlay) return;
+    lv_obj_t *old = overlay;
+    overlay = nullptr;
+    uiLeave(old, nextWay ? nextWay : cameBy == FROM_RIGHT ? TO_RIGHT : TO_BOTTOM);
 }
 lv_obj_t *openOverlay(const char *title)
 {
     closeOverlay();
+    plan();
     overlay = lv_obj_create(lv_layer_top());
     lv_obj_set_size(overlay, 410, 502);
     lv_obj_set_style_bg_color(overlay, lv_color_black(), 0);
     lv_obj_set_style_border_width(overlay, 0, 0);
     lv_obj_set_style_radius(overlay, 96, 0);
+    lv_obj_t *before = leaving && lv_obj_check_type(lv_obj_get_child(leaving, 0), &lv_label_class) ? lv_obj_get_child(leaving, 0) : nullptr;
+    const bool same = before && !strcmp(lv_label_get_text(before), title);          // nur neu aufgebaut
+    // Angetippt: von der Seite, wie eine Seite tiefer. Von selbst: von unten
+    cameBy = nextWay == FROM_BOTTOM || !lv_indev_get_act() ? FROM_BOTTOM : FROM_RIGHT;
+    entering = overlay;
+    enterWay = same ? STILL : goingBack && leaving ? TO_RIGHT : cameBy;
+    if (same && !leaving) enterWay = cameBy;
+    nextWay = STILL;
     return page(overlay, title);
 }
 void onClose(lv_event_t *) { closeOverlay(); }
 
 // ---------- Seiten: Zifferblatt, Apps und die einzelnen Apps ----------
 static uint32_t mapSince = 0;                     // seit wann die Karte offen ist
-static void onlyCurrent(lv_anim_t * = nullptr)
+static void onlyCurrent()
 {
     for (int i = 0; i < T_COUNT; i++) if (i != current) lv_obj_add_flag(tiles[i], LV_OBJ_FLAG_HIDDEN);
 }
-static void showPage(int page, int fromX = 0, int fromY = 0)      // fromX/fromY: von dort hereinschieben
+static void showPage(int page, Way way = STILL)
 {
     if (page == current) return;
+    plan();
     int old = current;
-    current = page;
+    if (pageFrom < 0) pageFrom = old;
+    pageWay = way;
     if (page == T_NAV && old != page) mapSince = millis();
+    if (old == T_TOOL && way >= TO_RIGHT && !oldPage.data && uiMayMove() && !lockActive() && !leaving) motionTake(tiles[T_TOOL], oldPage);
     if (old == T_TOOL && tool && tool->close) tool->close();
-    for (lv_obj_t *t : tiles) { lv_anim_del(t, nullptr); lv_obj_set_pos(t, 0, 0); }
+    current = page;
     onlyCurrent();
     lv_obj_clear_flag(tiles[page], LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(tiles[page]);
     if (page == T_CLOCK) updateClock();
-    if (!screenOn || (!fromX && !fromY)) return;
-    lv_obj_clear_flag(tiles[old], LV_OBJ_FLAG_HIDDEN);             // bleibt darunter sichtbar
-    lv_obj_set_pos(tiles[page], fromX, fromY);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, tiles[page]);
-    lv_anim_set_values(&a, fromX ? fromX : fromY, 0);
-    lv_anim_set_time(&a, 220);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_set_exec_cb(&a, fromX ? [](void *o, int32_t v) { lv_obj_set_x((lv_obj_t *)o, v); }
-                                  : [](void *o, int32_t v) { lv_obj_set_y((lv_obj_t *)o, v); });
-    lv_anim_set_ready_cb(&a, onlyCurrent);
-    lv_anim_start(&a);
 }
 static void clearPage(lv_obj_t *t)
 {
@@ -173,13 +269,13 @@ static void clearPage(lv_obj_t *t)
     lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
     lv_obj_add_flag(t, LV_OBJ_FLAG_SCROLLABLE);
 }
-static void openTool(const Tool *t)
+static void openTool(const Tool *t, Way way = FROM_RIGHT)
 {
     if (current == T_TOOL) return;
     tool = t;
     clearPage(tiles[T_TOOL]);
     tool->open(tiles[T_TOOL]);
-    showPage(T_TOOL);
+    showPage(T_TOOL, way);
 }
 static bool toolVisible() { return current == T_TOOL && tool; }
 void uiToolChanged() { if (toolVisible() && tool->changed) tool->changed(); }
@@ -192,14 +288,13 @@ void uiRebuildTool()                              // Stelle in der Liste behalte
     lv_obj_update_layout(t);
     lv_obj_scroll_to_y(t, y, LV_ANIM_OFF);
 }
-void uiOpenApps() { showPage(T_APPS, -410); }
+void uiOpenApps() { showPage(T_APPS, TO_RIGHT); }
 // Nach unten: Zifferblatt. Vom Zifferblatt zur Seite: Apps. In einer App nach rechts: zurück
 static void onGesture(lv_event_t *)
 {
     lv_indev_t *touch = lv_indev_get_act();
     lv_dir_t dir = lv_indev_get_gesture_dir(touch);
     bool side = dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT;
-    int from = dir == LV_DIR_LEFT ? 410 : -410;
     lv_obj_t *pressed = lv_indev_get_obj_act();
     if (alarmRinging() || lockActive()) return;
     if (pressed && lv_obj_check_type(pressed, &lv_roller_class)) return;
@@ -208,11 +303,12 @@ static void onGesture(lv_event_t *)
     if (overlay) {
         if (overlayLocked || (dir != LV_DIR_BOTTOM && dir != LV_DIR_RIGHT)) return;
         if (dir == LV_DIR_RIGHT && photoBack()) { lv_indev_wait_release(touch); return; }
+        nextWay = dir == LV_DIR_RIGHT ? TO_RIGHT : TO_BOTTOM;
         closeOverlay();
-        if (dir == LV_DIR_BOTTOM) showPage(T_CLOCK, 0, -502);
-    } else if (dir == LV_DIR_BOTTOM && current != T_CLOCK) showPage(T_CLOCK, 0, -502);
-    else if (side && current == T_CLOCK) showPage(T_APPS, from);
-    else if (dir == LV_DIR_RIGHT) showPage(current == T_APPS ? T_CLOCK : T_APPS, from);
+        if (dir == LV_DIR_BOTTOM) showPage(T_CLOCK, FROM_TOP);
+    } else if (dir == LV_DIR_BOTTOM && current != T_CLOCK) showPage(T_CLOCK, FROM_TOP);
+    else if (side && current == T_CLOCK) showPage(T_APPS, dir == LV_DIR_LEFT ? FROM_RIGHT : FROM_LEFT);
+    else if (dir == LV_DIR_RIGHT) showPage(current == T_APPS ? T_CLOCK : T_APPS, TO_RIGHT);
     else return;
     lv_indev_wait_release(touch);                                  // Taste unter dem Finger nicht auslösen
 }
@@ -231,6 +327,7 @@ void uiWake() { lv_disp_trig_activity(nullptr); }
 void uiAlert(const String &title, const String &text)
 {
     if (lockActive()) return;                     // verdeckt nur das Zifferblatt
+    nextWay = FROM_BOTTOM;
     lv_obj_t *o = openOverlay(title.c_str());
     wrapped(o, text.c_str());
     button(o, "OK", onClose);
@@ -264,6 +361,7 @@ static void onKey(lv_event_t *e)
 void askText(const char *title, TextDone done, const char *initial)
 {
     textDone = done;
+    nextWay = FROM_BOTTOM;
     lv_obj_t *o = openOverlay(title);
     overlayLocked = true;
     lv_obj_set_style_pad_hor(o, 4, 0);
@@ -309,6 +407,7 @@ static void sendReply(const String &text)
         if (!phoneReady()) return;
         chatSend(openChat, text);
         uiMessagesChanged();
+        uiBack();
         showChat(openChat);
         return;
     }
@@ -354,6 +453,7 @@ static lv_obj_t *entry(lv_obj_t *parent, const String &title, const String &text
     lv_obj_set_style_border_side(b, LV_BORDER_SIDE_LEFT, 0);
     lv_obj_set_style_border_width(b, 5, 0);
     lv_obj_set_style_border_color(b, lv_color_hex(color), 0);
+    pressable(b, 5);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)(uintptr_t)user);
     lv_obj_t *t = label(b, title.c_str());
     lv_obj_t *s = label(b, text.c_str(), &font_de_20, 0x999999);
@@ -472,6 +572,7 @@ static void onLetter(lv_event_t *e)
 }
 static void onLetters(lv_event_t *)
 {
+    if (overlay) uiBack();                                        // von einem Buchstaben zurück
     bool used[128] = {};
     for (const Chat &c : state.chats) used[(int)nameLetter(c.name)] = true;
     lv_obj_t *o = openOverlay("Alle Kontakte");
@@ -516,6 +617,7 @@ void uiChatChanged(uint32_t uid) { if (overlay && overlay == chatOverlay && open
 static bool photoBack()                                          // vom Foto zurück zu seiner Nachricht
 {
     if (!overlay || overlay != photoOverlay) return false;
+    uiBack();
     if (openChat) { showChat(openChat); return true; }
     for (const Message &m : state.messages) if (m.id == openId) { showMessage(m); return true; }
     closeOverlay();                                               // inzwischen am Handy gelöscht
@@ -544,8 +646,8 @@ void uiNewMessage()
 }
 
 void uiShowClock() { closeOverlay(); showPage(T_CLOCK); updateClock(); }
-void uiShowNav() { closeOverlay(); showPage(T_NAV); }
-void uiShowMessages() { closeOverlay(); showPage(T_MESSAGES); }
+void uiShowNav() { closeOverlay(); showPage(T_NAV, FROM_BOTTOM); }
+void uiShowMessages() { closeOverlay(); showPage(T_MESSAGES, FROM_BOTTOM); }
 
 void uiGoalReached()
 {
@@ -582,10 +684,13 @@ void uiCall(const String &cmd, const String &who)
         lv_obj_t *o = openOverlay(cmd == "incoming" ? "Anruf" : "Ruft an...");
         callOverlay = overlay;
         overlayLocked = true;
+        lv_obj_t *phone = box(o, 76, 76, 38, 0x1E7F3C, 0, 0);
+        lv_obj_center(label(phone, LV_SYMBOL_CALL, &font_de_28));
         wrapped(o, who.c_str(), &font_de_28);
         if (cmd == "incoming") button(o, "Annehmen", onCall, (void *)"ACCEPT", 320, 0x1E7F3C);
         button(o, cmd == "incoming" ? "Ablehnen" : "Auflegen", onCall,
                (void *)(cmd == "incoming" ? "REJECT" : "END"), 320, 0xA32626);
+        if (cmd == "incoming") pulse(phone, 0x3BD16F, 40);
         uiWake();
     } else if (overlay && overlay == callOverlay) {
         closeOverlay();
@@ -648,7 +753,7 @@ void uiNavChanged()
     else lv_obj_add_flag(navEta, LV_OBJ_FLAG_HIDDEN);
     static bool wasActive = false;
     static String lastText;
-    if (active && !wasActive && !lockActive()) showPage(T_NAV);
+    if (active && !wasActive && !lockActive()) showPage(T_NAV, FROM_BOTTOM);
     if (active && (!wasActive || state.navText != lastText)) { uiWake(); vibrate(VIB_SHORT); }
     lastText = state.navText;
     wasActive = active;
@@ -709,11 +814,11 @@ static void updateMusic()                         // aus tick()
     char text[48];
     snprintf(text, sizeof(text), "%s%d:%02d", playerPlaying() ? "Lautsprecher der Uhr, " : "Pause, ", playerSeconds() / 60, playerSeconds() % 60);
     setText(musicArtist, text);
-    lv_bar_set_value(musicBar, playerPercent(), LV_ANIM_OFF);
+    glide(musicBar, playerPercent());
     snprintf(text, sizeof(text), "Lautstärke %d %%", settings.volume);
     setText(musicVolume, text);
 }
-void uiOpenMusic() { closeOverlay(); showPage(T_MUSIC); }
+void uiOpenMusic() { closeOverlay(); showPage(T_MUSIC, FROM_RIGHT); }
 void uiWeatherChanged() { setText(lblWeather, state.weather.c_str()); uiToolChanged(); }
 static void onMusic(lv_event_t *e)
 {
@@ -1237,14 +1342,14 @@ static void updateClock()
     if (state.charging) status += LV_SYMBOL_CHARGE;
     if (settings.saver) status += "ECO";
     setText(lblStatus, status.c_str());
-    if (batteryArc) lv_arc_set_value(batteryArc, state.battery < 0 ? 0 : state.battery);
+    glide(batteryArc, max(state.battery, 0));
     if (state.battery >= 0) setText(lblBattery, (String(state.battery) + "%").c_str());
     setText(lblCount, String((int)state.messages.size()).c_str());
     if (state.steps >= 0) {
         setText(lblSteps, ("Schritte " + String(state.steps) + "/" + String(settings.goal)).c_str());
         int part = min((int64_t)200, (int64_t)state.steps * 200 / settings.goal);
-        if (stepsArc && lv_arc_get_value(stepsArc) != part) lv_arc_set_value(stepsArc, part);
-        if (stepsBar && lv_bar_get_value(stepsBar) != part) lv_bar_set_value(stepsBar, part, LV_ANIM_OFF);
+        glide(stepsArc, part);
+        glide(stepsBar, part);
     }
     if (now < 1700000000) { setText(lblDate, "--"); return; }
     char buf[16];
@@ -1316,9 +1421,32 @@ static void wifiFor(bool now)                     // now: gleich einschalten, ni
     const bool noTime = time(nullptr) < 1700000000;                                   // Uhrzeit aus dem Internet
     netEnable(allowed && (wifiUsedAt || noTime || scanOverlay));
 }
+static int shownLight = 0;
+static int wantedLight() { return forcedBrightness >= 0 ? forcedBrightness : settings.saver ? min(settings.brightness, 30) : settings.brightness; }
+static void lightStep(void *, int32_t percent) { shownLight = percent; setBrightness(percent); }
+static void lightUp()                             // nach dem Einschalten weich hell werden; kostet nichts, das Display macht es selbst
+{
+    if (!uiMayMove()) return lightStep(nullptr, wantedLight());
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &shownLight);
+    lv_anim_set_exec_cb(&a, lightStep);
+    lv_anim_set_values(&a, 1, wantedLight());
+    lv_anim_set_time(&a, 260);
+    lv_anim_set_delay(&a, 40);                    // zuerst das neue Bild zeichnen
+    lv_anim_set_ready_cb(&a, [](lv_anim_t *) { lightStep(nullptr, wantedLight()); });       // inzwischen vielleicht verstellt
+    lv_anim_start(&a);
+}
+static void lightDown()
+{
+    lv_anim_del(&shownLight, lightStep);
+    if (settings.saver) return;
+    const int before = shownLight;
+    for (int i = 7; i > 0; i--) { setBrightness(before * i / 8); delay(14); }
+}
 static void applyPower()
 {
-    setBrightness(forcedBrightness >= 0 ? forcedBrightness : settings.saver ? min(settings.brightness, 30) : settings.brightness);
+    if (!lv_anim_get(&shownLight, lightStep)) lightStep(nullptr, wantedLight());
     wifiFor(false);
     updateCpu();
 }
@@ -1549,8 +1677,10 @@ static const Tool *findTool(const char *id)
 static void onApp(lv_event_t *e)
 {
     const App *a = (const App *)lv_event_get_user_data(e);
-    if (a->page != T_TOOL) showPage(a->page);
-    else if (const Tool *t = findTool(a->id)) openTool(t);
+    lv_obj_get_coords(lv_obj_get_child(lv_event_get_current_target(e), 0), &growFrom);       // die App wächst aus ihrem Symbol
+    growColor = a->color;
+    if (a->page != T_TOOL) showPage(a->page, GROW);
+    else if (const Tool *t = findTool(a->id)) openTool(t, GROW);
 }
 static void drawIcon(lv_event_t *e)               // Symbole, die es in der Schrift nicht gibt
 {
@@ -1654,6 +1784,13 @@ static void buildApps()                           // Auswahl und Reihenfolge ste
         lv_obj_add_event_cb(cell, onApp, LV_EVENT_CLICKED, (void *)&a);
         lv_obj_t *icon = box(cell, 84, 84, LV_RADIUS_CIRCLE, a.color, 0, 0);
         lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 0);
+        pressable(icon, 7);
+        lv_obj_add_event_cb(cell, [](lv_event_t *e) {         // die Zelle ist grösser als das Symbol und nimmt die Berührung an
+            const lv_event_code_t c = lv_event_get_code(e);
+            lv_obj_t *icon = lv_obj_get_child(lv_event_get_current_target(e), 0);
+            if (c == LV_EVENT_PRESSED) lv_obj_add_state(icon, LV_STATE_PRESSED);
+            else if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) lv_obj_clear_state(icon, LV_STATE_PRESSED);
+        }, LV_EVENT_ALL, nullptr);
         if (a.icon) lv_obj_center(label(icon, a.icon, &font_de_28));
         else lv_obj_add_event_cb(icon, drawIcon, LV_EVENT_DRAW_MAIN_END, (void *)&a);
         lv_obj_align(label(cell, a.name), LV_ALIGN_TOP_MID, 0, 90);
@@ -1676,6 +1813,7 @@ static void updateTopBar()                        // aus tick(): Akku und blauer
         lv_obj_set_style_bg_opa(lblTopBattery, color.full ? LV_OPA_70 : LV_OPA_TRANSP, 0);
     }
     visible(lblTopBattery, show && state.battery >= 0);
+    if (show && unread && lv_obj_has_flag(newDot, LV_OBJ_FLAG_HIDDEN)) pop(newDot, 14);
     visible(newDot, show && unread);
     lv_obj_align_to(newDot, lblTopBattery, LV_ALIGN_OUT_LEFT_MID, -8, 0);
 }
@@ -1703,6 +1841,11 @@ uint32_t uiQuietFor()
 }
 
 static lv_obj_t *holdHint;
+static void fillRings()                           // beim Einschalten füllen sich Ringe und Balken auf dem Zifferblatt
+{
+    for (lv_obj_t *o : { batteryArc, stepsArc, stepsBar }) refill(o);
+    faceFill();
+}
 static void tick(lv_timer_t *)
 {
     static uint32_t lastSecond = 0;
@@ -1742,7 +1885,13 @@ static void tick(lv_timer_t *)
     if (hold != holding) {
         holding = hold;
         if (hold || !announce) sleepHolding(hold);
-        if (hold) lv_obj_clear_flag(holdHint, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(holdHint, LV_OBJ_FLAG_HIDDEN);
+        if (hold) {
+            lv_obj_clear_flag(holdHint, LV_OBJ_FLAG_HIDDEN);
+            rise(holdHint, 100);
+            const int full = BOOT_HOLD_MS / 20, now = min((int)bootFor, full);
+            lv_bar_set_value(holdHint, now * 100 / full, LV_ANIM_OFF);
+            glide(holdHint, 100, (full - now) * 20);        // voll heisst: jetzt loslassen
+        } else lv_obj_add_flag(holdHint, LV_OBJ_FLAG_HIDDEN);
     }
     alarmTick();
     if (alarmRinging()) { uiWake(); playerPause(true); }        // sonst überhört man, dass sie vibriert
@@ -1754,6 +1903,8 @@ static void tick(lv_timer_t *)
     if (screenOn && (toggle || lv_disp_get_inactive_time(nullptr) > (uint32_t)timeout * 1000)) {
         if (aiPhase() == AI_RECORDING) aiCancel();                    // nicht im Dunkeln weiter aufnehmen
         if (toolVisible() && tool->dark) tool->dark();
+        motionFinish();
+        lightDown();
         screenOn = false;
         setScreen(false);
         sleepMode(true);
@@ -1762,8 +1913,11 @@ static void tick(lv_timer_t *)
         uiWake();
         sleepMode(false);
         if (!sleepAt) lockScreenOn();                       // vorher, damit nichts aufblitzt
+        if (uiMayMove()) lightStep(nullptr, 1);
         setScreen(true);
+        lightUp();
         lv_obj_invalidate(lv_scr_act());
+        if (current == T_CLOCK && !overlay && !alarmRinging()) fillRings();
     }
     if (announce) {
         vibrate(VIB_SHORT);
@@ -1817,7 +1971,15 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_obj_set_style_bg_color(lblTopBattery, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(lblTopBattery, LV_OPA_70, 0);       // die App-Liste läuft darunter durch
     newDot = box(lv_layer_sys(), 14, 14, 7, 0x2F9BFF, 0, 0);
-    holdHint = box(lv_layer_sys(), 340, 64, 32, 0x2A2A2A, 0, 0);
+    holdHint = lv_bar_create(lv_layer_sys());                 // füllt sich, bis die drei Sekunden um sind
+    lv_obj_remove_style_all(holdHint);
+    lv_obj_set_size(holdHint, 340, 64);
+    for (lv_style_selector_t part : { (lv_style_selector_t)LV_PART_MAIN, (lv_style_selector_t)LV_PART_INDICATOR }) {
+        lv_obj_set_style_radius(holdHint, 32, part);
+        lv_obj_set_style_bg_opa(holdHint, LV_OPA_COVER, part);
+        lv_obj_set_style_bg_color(holdHint, lv_color_hex(part == LV_PART_MAIN ? 0x2A2A2A : 0x1F5FAF), part);
+    }
+    lv_obj_clear_flag(holdHint, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_align(holdHint, LV_ALIGN_BOTTOM_MID, 0, -30);
     lv_obj_center(label(holdHint, "Weiter halten: Tiefschlaf"));
     lv_obj_add_flag(holdHint, LV_OBJ_FLAG_HIDDEN);
@@ -1956,4 +2118,5 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     uiMusicChanged();
     tickTimer = lv_timer_create(tick, 100, nullptr);
     lockScreenOn();
+    if (uiMayMove()) { lightStep(nullptr, 1); lightUp(); fillRings(); }
 }

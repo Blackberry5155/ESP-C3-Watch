@@ -19,6 +19,25 @@ void onClose(lv_event_t *);
 typedef void (*TextDone)(const String &);
 void askText(const char *title, TextDone done, const char *initial = "");
 
+// Bewegungen (motion.cpp); im Energiesparmodus und bei dunklem Display springt alles direkt ans Ende
+struct MotionPose { int x, y, w, h, radius; };
+bool motionTake(lv_obj_t *o, lv_img_dsc_t &into);
+void motionStart(const lv_img_dsc_t &image, const MotionPose &start, const MotionPose &end, int ms, void (*done)(), int color = -1);
+void motionFinish();                              // sofort ans Ende
+bool motionRunning();
+void glide(lv_obj_t *arcOrBar, int value, int ms = 400);
+void refill(lv_obj_t *arcOrBar);                  // von null an füllen
+void shake(lv_obj_t *o);
+void rise(lv_obj_t *o, int distance);
+void pop(lv_obj_t *o, int size);
+void pulse(lv_obj_t *o, uint32_t color, int seconds);
+void pressable(lv_obj_t *o, int shrink = 4);      // Rückmeldung unter dem Finger
+bool uiMayMove();
+enum Way { STILL, FROM_RIGHT, FROM_LEFT, FROM_TOP, FROM_BOTTOM, GROW, TO_RIGHT, TO_BOTTOM, TO_TOP };
+void uiEnter(lv_obj_t *full, Way way = FROM_BOTTOM);         // ein neues Vollbild in lv_layer_top() hereinbringen
+void uiLeave(lv_obj_t *full, Way way = TO_BOTTOM, bool locked = false);     // hinausschieben und löschen; der Aufrufer vergisst es sofort
+void uiBack();                                    // die nächste Überlagerung ist ein Schritt zurück
+
 void uiWantScreen();                              // schaltet das Display ein
 void uiForceBrightness(int percent);              // -1 = wie eingestellt
 void uiDarkBattery(bool dark);                    // Akkuanzeige auf hellem Grund
@@ -66,3 +85,4 @@ bool timersStart(int seconds, const String &name);
 // Zifferblätter aus Elementen (face.cpp)
 bool faceBuild(lv_obj_t *t);
 void faceUpdate();
+void faceFill();                                  // Ringe von null an füllen

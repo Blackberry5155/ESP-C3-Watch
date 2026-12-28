@@ -27,7 +27,7 @@ static void brightness(int percent)
     panelBrightness = percent;
     if (displayOff) return;                       // schläft: wird beim Aufwachen gesetzt
     esp_err_t e = esp_lcd_panel_co5300_set_brightness(board->getLCD()->getRefreshPanelHandle(), percent);
-    Serial.printf("Helligkeit %d %% (%s)\n", percent, esp_err_to_name(e));
+    if (e != ESP_OK) Serial.printf("Helligkeit %d %%: %s\n", percent, esp_err_to_name(e));
 }
 
 static void screenPower(bool on)

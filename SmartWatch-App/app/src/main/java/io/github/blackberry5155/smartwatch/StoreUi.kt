@@ -1,5 +1,7 @@
 package io.github.blackberry5155.smartwatch
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ScrollState
@@ -57,10 +59,10 @@ import kotlin.math.roundToInt
         FlowRow(Modifier.fillMaxWidth().padding(16.dp).selectableGroup(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 4) {
             listOf("Apps", "Wecker", "Timer", "Notizen").forEachIndexed { i, name -> Box(Modifier.weight(1f)) { Choice(name, part == i) { part = i } } }
         }
-        key(part) {
+        AnimatedContent(part, Modifier.weight(1f), { turn(targetState.compareTo(initialState)) }, label = "teil") { part ->
             val scroll = rememberScrollState()
             var height by remember { mutableIntStateOf(0) }
-            Column(Modifier.weight(1f).onSizeChanged { height = it.height }.verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxSize().onSizeChanged { height = it.height }.verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
                 Status(p)
                 when (part) {
                     0 -> Apps(look.apps.filter { WatchApp.of(it) != null }, p.watch.firmware, scroll, { height }) { edit -> p.change { it.copy(apps = edit(it.apps)) } }
@@ -78,7 +80,7 @@ import kotlin.math.roundToInt
 @Composable private fun Apps(apps: List<String>, firmware: String?, scroll: ScrollState, viewport: () -> Int, change: ((List<String>) -> List<String>) -> Unit) {
     val rest = WatchApp.ALL.filter { it.id !in apps && WatchApp.fits(it.id, firmware) }
     Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.padding(vertical = 16.dp)) {
+        Column(Modifier.animateContentSize(soft()).padding(vertical = 16.dp)) {
             Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp)) {
                 Title("Auf der Uhr")
                 Small("Am Griff rechts ziehen, um die Reihenfolge zu ändern. Mehr und Optionen bleiben immer.")
@@ -105,6 +107,7 @@ import kotlin.math.roundToInt
 /** Beim Ziehen verschieben sich die Zeilen nur in der Anzeige; die neue Reihenfolge gilt nach dem Loslassen. */
 @Composable private fun Order(apps: List<String>, scroll: ScrollState, viewport: () -> Int, change: ((List<String>) -> List<String>) -> Unit) {
     val row = 64.dp
+    val tick = rememberTick()
     val rowPx = with(LocalDensity.current) { row.toPx() }
     var dragged by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
@@ -112,6 +115,9 @@ import kotlin.math.roundToInt
     val now by rememberUpdatedState(apps)
     val from = apps.indexOf(dragged)
     val to = if (from < 0) -1 else (from + (offset / rowPx).roundToInt()).coerceIn(0, apps.lastIndex)
+    // Jeder Platz ist unter dem Finger zu spüren
+    var place by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(to) { if (to >= 0 && place >= 0 && to != place) tick(); place = to }
     // Am Rand weiterscrollen, sonst käme man nicht ans andere Ende der Liste
     LaunchedEffect(dragged) {
         while (dragged != null) {
@@ -143,7 +149,7 @@ import kotlin.math.roundToInt
                 }
                 Box(Modifier.size(48.dp).semantics { contentDescription = "${a.name} verschieben" }.pointerInput(id) {
                     detectVerticalDragGestures(
-                        onDragStart = { offset = 0f; dragged = id },
+                        onDragStart = { offset = 0f; dragged = id; tick() },
                         onDragCancel = { dragged = null },
                         onDragEnd = {
                             val start = now.indexOf(id)
@@ -172,6 +178,7 @@ private fun WakeTime.clock() = "%02d:%02d".format(minutes / 60, minutes % 60)
     var open by rememberSaveable { mutableIntStateOf(-1) }                   // Nummer des Weckers, NEW: ein neuer
     fun save(all: List<WakeTime>) { change { all.sortedBy { it.minutes } } }
     Title("Wecker")
+    val tick = rememberSwitchTick()
     Small("Die Uhr vibriert, auch aus dem Schlaf. BOOT oder „Schlummern“ gibt dir 10 Minuten mehr.")
     if (!look.vibration) Small("Der Wecker vibriert auch, wenn die Vibration sonst ausgeschaltet ist.")
     look.alarms.forEachIndexed { i, a ->
@@ -180,7 +187,7 @@ private fun WakeTime.clock() = "%02d:%02d".format(minutes / 60, minutes % 60)
                 Text(a.clock(), style = MaterialTheme.typography.headlineMedium, color = if (a.on) colors.onSurface else colors.onSurfaceVariant)
                 Small(dayText(a.days))
             }
-            Switch(a.on, { on -> save(look.alarms.toMutableList().also { it[i] = a.copy(on = on) }) }, Modifier.semantics { contentDescription = "Wecker ${a.clock()}" })
+            Switch(a.on, { on -> tick(on); save(look.alarms.toMutableList().also { it[i] = a.copy(on = on) }) }, Modifier.semantics { contentDescription = "Wecker ${a.clock()}" })
         }
     }
     if (look.alarms.size < Look.MAX_ALARMS) Second("Neuer Wecker") { open = NEW } else Small("Mehr als ${Look.MAX_ALARMS} Wecker passen nicht auf die Uhr.")

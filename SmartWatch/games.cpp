@@ -138,6 +138,8 @@ const Tool SNAKE_TOOL = { "snake", snakeOpen, snakeTick, nullptr, snakeStop, nul
 static uint8_t cells[16];                         // Zweierpotenz, 0 = leer
 static int points = -1;                           // -1 = noch kein Spiel
 static bool stuck = false;
+static uint16_t fresh = 0;                        // gerade erschienene oder verschmolzene Steine, ein Bit je Feld
+static int freshSize = 0;                         // so viel kleiner sind sie noch gezeichnet
 
 static bool slide(uint8_t *c, int from, int step)     // eine Reihe nach vorn schieben; true = etwas hat sich bewegt
 {
@@ -147,7 +149,11 @@ static bool slide(uint8_t *c, int from, int step)     // eine Reihe nach vorn sc
     for (int i = 0; i < 4; i++) {
         uint8_t v = c[from + i * step];
         if (!v) continue;
-        if (open && out[n - 1] == v) { points += 1 << ++out[n - 1]; open = false; }
+        if (open && out[n - 1] == v) {
+            points += 1 << ++out[n - 1];
+            open = false;
+            if (c == cells) fresh |= 1 << (from + (n - 1) * step);
+        }
         else { out[n++] = v; open = true; }
     }
     bool moved = false;
@@ -168,14 +174,36 @@ static void drop()
     for (uint8_t c : cells) free += !c;
     if (!free) return;
     int at = esp_random() % free;
-    for (uint8_t &c : cells) if (!c && !at--) { c = esp_random() % 10 ? 1 : 2; return; }
+    for (uint8_t &c : cells) if (!c && !at--) { c = esp_random() % 10 ? 1 : 2; fresh |= 1 << (&c - cells); return; }
 }
-static void mergeNew() { memset(cells, 0, sizeof(cells)); points = 0; stuck = false; drop(); drop(); }
+static void mergeNew() { memset(cells, 0, sizeof(cells)); points = 0; fresh = 0; stuck = false; drop(); drop(); }
+static void popStep(void *, int32_t v)
+{
+    freshSize = max((int)v, -4);                  // -4: der Abstand zum Nachbarn
+    lv_area_t a;
+    lv_obj_get_coords(field, &a);
+    for (int i = 0; i < 16; i++) if (fresh >> i & 1) {
+        const int step = (BOARD - 5 * 8) / 4 + 8, x = a.x1 + 4 + i % 4 * step, y = a.y1 + 4 + i / 4 * step;
+        lv_area_t r = { (lv_coord_t)x, (lv_coord_t)y, (lv_coord_t)(x + step), (lv_coord_t)(y + step) };
+        lv_obj_invalidate_area(field, &r);
+    }
+}
 static void mergeShow()
 {
     lv_label_set_text_fmt(lblScore, "%d Punkte", points);
     hint(stuck ? "Vorbei!" : "");
     lv_obj_invalidate(field);
+    lv_anim_del(field, popStep);
+    freshSize = 0;
+    if (!fresh || !uiMayMove()) return;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, field);
+    lv_anim_set_exec_cb(&a, popStep);
+    lv_anim_set_values(&a, 24, 0);
+    lv_anim_set_time(&a, 170);
+    lv_anim_set_path_cb(&a, lv_anim_path_overshoot);
+    lv_anim_start(&a);
 }
 static void mergeDraw(lv_event_t *e)
 {
@@ -189,7 +217,9 @@ static void mergeDraw(lv_event_t *e)
     d.align = LV_TEXT_ALIGN_CENTER;
     for (int i = 0; i < 16; i++) {
         const int x = 8 + i % 4 * (size + 8), y = 8 + i / 4 * (size + 8);
-        rect(e, x, y, size, size, 12, COLORS[min((int)cells[i], 11)]);
+        const int less = fresh >> i & 1 ? freshSize : 0;
+        if (less > 0) rect(e, x, y, size, size, 12, COLORS[0]);
+        rect(e, x + less, y + less, size - 2 * less, size - 2 * less, 12, COLORS[min((int)cells[i], 11)]);
         if (!cells[i]) continue;
         const String text(1 << cells[i]);
         d.font = text.length() > 4 ? &font_de_20 : &font_de_28;
@@ -207,6 +237,7 @@ static void mergeOpen(lv_obj_t *t)                // ein angefangenes Spiel geht
 static bool mergeSwipe(lv_dir_t dir)
 {
     if (stuck) return false;
+    fresh = 0;
     if (!move(cells, dir)) return true;
     drop();
     stuck = true;

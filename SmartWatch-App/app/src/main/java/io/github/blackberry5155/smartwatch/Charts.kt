@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -106,6 +107,7 @@ private fun DrawScope.words(m: TextMeasurer, text: String, style: androidx.compo
     val label = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
     val lineHeight = with(androidx.compose.ui.platform.LocalDensity.current) { measure.measure("0", label).size.height.toDp() }
     val most = maxOf(counted.maxOrNull() ?: 0, goal)
+    val grown by growth(month, back)                                       // die Balken wachsen nacheinander
     val step = listOf(500, 1000, 2000, 2500, 5000, 10000, 20000, 50000).first { most / it <= 3 || it == 50000 }
     val top = ceil(most / step.toFloat()).toInt().coerceAtLeast(1) * step
     val text = "Schritte pro Tag, $span. " + if (month) "Durchschnitt ${counted.average().takeIf { !it.isNaN() }?.toInt() ?: 0}, höchstens ${counted.maxOrNull() ?: 0}." else
@@ -124,7 +126,8 @@ private fun DrawScope.words(m: TextMeasurer, text: String, style: androidx.compo
         days.forEachIndexed { i, d ->
             val x = left + slot * (i + 0.5f)
             if (d.count != null && d.count > 0) {
-                val h = maxOf(base - y(d.count.toFloat()), 2.dp.toPx())
+                val late = 0.4f * i / days.size
+                val h = maxOf((base - y(d.count.toFloat())) * ((grown - late) / 0.6f).coerceIn(0f, 1f), 2.dp.toPx())
                 val r = CornerRadius(minOf(4.dp.toPx(), width / 2, h))
                 val active = if (day != null) d == day else true
                 drawPath(Path().apply { addRoundRect(RoundRect(Rect(Offset(x - width / 2, base - h), Size(width, h)), topLeft = r, topRight = r)) }, colors.primary, if (active) 1f else 0.4f)
@@ -167,6 +170,7 @@ private val LONG = DateTimeFormatter.ofPattern("d. MMM yyyy", Locale.GERMAN)
             else -> "Wie lange er hält, steht hier nach ein paar Stunden ohne Ladegerät."
         })
     }
+    val grown by growth(range)                                             // die Kurve zeichnet sich von links
     if (part.size < 2) return@Card Small("In diesem Zeitraum gibt es noch zu wenig Messungen.")
     val measure = rememberTextMeasurer()
     val label = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
@@ -208,8 +212,11 @@ private val LONG = DateTimeFormatter.ofPattern("d. MMM yyyy", Locale.GERMAN)
             before = c
         }
         close()
-        drawPath(fill, colors.primary, 0.12f)
-        drawPath(line, colors.primary, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        clipRect(right = if (grown < 1f) left + (size.width - left) * grown else size.width + 9f) {
+            drawPath(fill, colors.primary, 0.12f)
+            drawPath(line, colors.primary, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        if (grown < 1f) return@Canvas
         val p = picked ?: part.last()
         if (picked != null) drawLine(colors.onSurfaceVariant, Offset(x(p.minute), head), Offset(x(p.minute), base), 1.dp.toPx())
         drawCircle(colors.surfaceContainer, 6.dp.toPx(), Offset(x(p.minute), y(p.percent)))

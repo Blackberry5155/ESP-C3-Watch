@@ -163,7 +163,7 @@ void faceUpdate()
         case 'A': if (valid) { time_t next = alarmNextRing(); s = next ? LV_SYMBOL_BELL " " + clockOf(next, now) : String("Kein Wecker"); } break;
         case 'R': case 'C': {
             int part = e.kind == 'R' ? (int)min((int64_t)200, (int64_t)max(state.steps, 0) * 200 / goal) : max(state.battery, 0) * 2;
-            if (lv_arc_get_value(e.object) != part) lv_arc_set_value(e.object, part);
+            glide(e.object, part);
             continue;
         }
         case 'H': {
@@ -181,3 +181,5 @@ void faceUpdate()
         setText(e.object, s.length() ? s.c_str() : text);
     }
 }
+
+void faceFill() { for (const Element &e : elements) if (e.kind == 'R' || e.kind == 'C') refill(e.object); }

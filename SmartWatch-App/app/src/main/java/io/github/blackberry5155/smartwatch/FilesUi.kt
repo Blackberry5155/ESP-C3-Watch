@@ -1,6 +1,7 @@
 package io.github.blackberry5155.smartwatch
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +41,7 @@ class FilesPage(val state: WatchFiles.State = WatchFiles.State(), val music: Pla
     val w = p.state.work ?: return
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
         Text(w.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (w.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator({ w.progress }, Modifier.fillMaxWidth())
+        Bar(w.progress)
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Small(w.text + if (w.progress == null) "" else ", ${(w.progress * 100).toInt()} %") }
             TextButton({ p.act?.cancel() }, Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") }
@@ -55,19 +57,27 @@ class FilesPage(val state: WatchFiles.State = WatchFiles.State(), val music: Pla
     }
 }
 
-@Composable internal fun Files(p: FilesPage, space: PaddingValues) {
+private val WatchFiles.State.place get() = file?.path ?: "$folder/"
+private val WatchFiles.State.depth get() = (if (folder == "/") 0 else folder.count { it == '/' }) + if (file != null) 1 else 0
+@Composable internal fun Files(p: FilesPage, space: PaddingValues, open: Boolean = true) {
     val s = p.state
     var doomed by remember { mutableStateOf<WatchFile?>(null) }
-    BackHandler { p.act?.back() }
+    BackHandler(open) { p.act?.back() }                                    // nicht mehr, während die Seite weggleitet
+    val places = rememberSaveableStateHolder()                             // zurück in einem Ordner: an derselben Stelle
     Column(Modifier.padding(space).fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ p.act?.back() }, Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_back), "Zurück") }
             Text(s.file?.name ?: if (s.folder == "/") "SD-Karte der Uhr" else s.folder.substringAfterLast('/'), Modifier.weight(1f).semantics { heading() },
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
         }
-        if (s.work != null || p.music != null) Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { Card { Working(p); Playing(p) } }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-            if (s.file != null) detail(p, s.file) { doomed = it } else folder(p) { doomed = it }
+        Appear(p.takeIf { it.state.work != null || it.music != null }) { Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) { Card { Working(it); Playing(it) } } }
+        AnimatedContent(p, Modifier.weight(1f), { turn(targetState.state.depth.compareTo(initialState.state.depth)) }, label = "ordner", contentKey = { it.state.place }) { one ->
+            places.SaveableStateProvider(one.state.place) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                    val file = one.state.file
+                    if (file != null) detail(one, file) { doomed = it } else folder(one) { doomed = it }
+                }
+            }
         }
     }
     doomed?.let { f ->
@@ -92,7 +102,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.folder(p: FilesPage, 
         }
     }
     items(s.files, { it.path }) { f ->
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { p.act?.choose(f) }.heightIn(min = 64.dp).padding(vertical = 8.dp),
+        Row(Modifier.animateItem(soft(), soft(), soft(QUICK)).fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { p.act?.choose(f) }.heightIn(min = 64.dp).padding(vertical = 8.dp),
             Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             Icon(painterResource(if (f.folder) R.drawable.ic_app_files else if (f.music) R.drawable.ic_app_music else if (f.picture) R.drawable.ic_picture else R.drawable.ic_file),
                 if (f.folder) "Ordner" else null, tint = if (f.folder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)

@@ -1,8 +1,12 @@
 package io.github.blackberry5155.smartwatch
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -70,48 +74,61 @@ class BackupPage(val found: Backup.Content? = null, val busy: Boolean = false, v
 @Composable
 fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: SettingsPage, start: Int = Tab.WATCH) {
     var tab by rememberSaveable { mutableIntStateOf(start) }
+    val tick = rememberTick()
+    fun go(to: Int) { tab = to }
     Scaffold(
         bottomBar = {
             // Fünf Namen nebeneinander: Bei grosser Schrift wachsen sie nur wenig mit
             val small = with(LocalDensity.current) { 11.dp.toSp() * fontScale.coerceIn(0.9f, 1.05f) }
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                 listOf("Uhr" to R.drawable.ic_watch, "Apps" to R.drawable.ic_apps, "Anpassen" to R.drawable.ic_brush, "Update" to R.drawable.ic_download, "Einstellungen" to R.drawable.ic_settings).forEachIndexed { i, (name, icon) ->
-                    NavigationBarItem(tab == i, { tab = i }, { Icon(painterResource(icon), null) }, label = { Text(name, maxLines = 1, softWrap = false, fontSize = small, letterSpacing = 0.sp) })
+                    NavigationBarItem(tab == i, { if (tab != i) tick(); tab = i }, { Icon(painterResource(icon), null) }, label = { Text(name, maxLines = 1, softWrap = false, fontSize = small, letterSpacing = 0.sp) })
                 }
             }
         }
     ) { space ->
-        key(tab) {
-            if (tab == Tab.WATCH && watch.files.state.shown) Files(watch.files, space) else when (tab) {
-                Tab.APPS -> Store(look, space) { tab = Tab.UPDATE }
-                Tab.LOOK -> Customize(look, space) { tab = Tab.UPDATE }      // die Vorschau bleibt beim Scrollen stehen
+        // Die Dateien liegen eine Ebene tiefer, die Seiten der Leiste nebeneinander
+        val place = Place(tab, watch.files.takeIf { tab == Tab.WATCH && it.state.shown })
+        AnimatedContent(place, Modifier.fillMaxSize(), { turn(targetState.order.compareTo(initialState.order)) }, label = "seite", contentKey = { it.order }) { (tab, files) ->
+            if (files != null) Files(files, space, place.files != null) else when (tab) {
+                Tab.APPS -> Store(look, space) { go(Tab.UPDATE) }
+                Tab.LOOK -> Customize(look, space) { go(Tab.UPDATE) }      // die Vorschau bleibt beim Scrollen stehen
                 else -> Column(Modifier.padding(space).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    when (tab) { Tab.WATCH -> Watch(watch, { tab = Tab.UPDATE }) { tab = Tab.SETTINGS }; Tab.UPDATE -> Update(update); else -> Settings(settings) }
+                    when (tab) { Tab.WATCH -> Watch(watch, { go(Tab.UPDATE) }) { go(Tab.SETTINGS) }; Tab.UPDATE -> Update(update); else -> Settings(settings) }
                 }
             }
         }
     }
 }
+private data class Place(val tab: Int, val files: FilesPage?) { val order get() = tab * 2 + if (files != null) 1 else 0 }
 /** Reihenfolge der Leiste unten. */
 internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 2; const val UPDATE = 3; const val SETTINGS = 4 }
 
 @Composable internal fun Card(content: @Composable ColumnScope.() -> Unit) =
     Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(Modifier.animateContentSize(soft()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 @Composable internal fun Title(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 @Composable internal fun Small(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Text(text, color = color, style = MaterialTheme.typography.bodyMedium)
-@Composable internal fun Big(text: String, enabled: Boolean = true, click: () -> Unit) = Button(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
-@Composable internal fun Second(text: String, enabled: Boolean = true, click: () -> Unit) = FilledTonalButton(click, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) { Text(text) }
+@Composable internal fun Big(text: String, enabled: Boolean = true, click: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    Button(click, Modifier.fillMaxWidth().heightIn(min = 52.dp).yields(touch), enabled, interactionSource = touch) { Text(text) }
+}
+@Composable internal fun Second(text: String, enabled: Boolean = true, click: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    FilledTonalButton(click, Modifier.fillMaxWidth().heightIn(min = 52.dp).yields(touch), enabled, interactionSource = touch) { Text(text) }
+}
 
-@Composable private fun Watch(p: WatchPage, openUpdate: () -> Unit, openSettings: () -> Unit) {
+@Composable private fun Watch(p: WatchPage, openUpdate: () -> Unit, openSettings: () -> Unit) =
+    Swap(p, { it.watch.address == null }, space = 12) { if (it.watch.address == null) Search(it) else Known(it, openUpdate, openSettings) }
+@Composable private fun Known(p: WatchPage, openUpdate: () -> Unit, openSettings: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    if (p.watch.address == null) return Search(p)
-    if (p.watch.trust != Trust.OK) Pairing(p)
+    Appear(p.takeIf { it.watch.trust != Trust.OK }) { Pairing(it) }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(10.dp).background(if (p.watch.awake) colors.primary else colors.outline, CircleShape))
-            Text(when { p.watch.awake -> "Verbunden"; p.watch.asleep -> "Uhr schläft"; else -> "Nicht verbunden" }, style = MaterialTheme.typography.headlineSmall)
+            val dot by animateColorAsState(if (p.watch.awake) colors.primary else colors.outline, soft(400), label = "punkt")
+            Box(Modifier.size(10.dp).background(dot, CircleShape))
+            Swap(when { p.watch.awake -> "Verbunden"; p.watch.asleep -> "Uhr schläft"; else -> "Nicht verbunden" }, { it }) { Text(it, style = MaterialTheme.typography.headlineSmall) }
         }
         if (p.watch.awake) Small(listOfNotNull(if (p.watch.battery >= 0) "Akku ${p.watch.battery} %" else null,
             p.watch.firmware?.let { if (it.isEmpty()) "Alte Firmware" else "Firmware $it" }).joinToString(", "))
@@ -121,11 +138,12 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
         if (!p.watch.awake && !p.watch.asleep && p.gadgetbridge) Small("Gadgetbridge ist noch installiert. Trenne dort die Uhr oder entferne die App, sonst hält sie die Verbindung fest.", colors.error)
         if (p.watch.awake) Second(if (p.watch.finding) "Suche beenden" else "Uhr suchen") { p.find(!p.watch.finding) }
     }
-    val missing = p.steps.count { !it.done }
-    if (missing > 0) Card {
-        Title(if (missing == 1) "Eine Freigabe fehlt noch" else "$missing Freigaben fehlen noch")
-        Small(p.steps.filter { !it.done }.joinToString(", ") { it.title })
-        Big("Freigaben öffnen", click = openSettings)
+    Appear(p.steps.filter { !it.done }.takeIf { it.isNotEmpty() }) { missing ->
+        Card {
+            Title(if (missing.size == 1) "Eine Freigabe fehlt noch" else "${missing.size} Freigaben fehlen noch")
+            Small(missing.joinToString(", ") { it.title })
+            Big("Freigaben öffnen", click = openSettings)
+        }
     }
     if (p.watch.new && p.watch.trust == Trust.OK) Lock(p.lock, p.watch.awake)
     if (p.watch.trust == Trust.OK) FilesCard(p.files, p.watch, openUpdate)
@@ -257,14 +275,11 @@ internal val DIALOG = 280.dp
     Card {
         Text("Software der Uhr", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Small(when { p.watch.asleep -> "Die Uhr schläft. Bitte zuerst ihre BOOT-Taste drücken."; !p.watch.awake -> "Die Uhr ist nicht verbunden."; installed.isNullOrEmpty() -> "Installiert: ältere Version"; else -> "Installiert: $installed" })
-        when (state) {
+        Swap(state, { it::class }) { state -> when (state) {
             is Firmware.State.Busy -> {
                 Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                if (state.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else {
-                    LinearProgressIndicator({ state.progress }, Modifier.fillMaxWidth())
-                    Small("${(state.progress * 100).toInt()} %")
-                }
+                Bar(state.progress)
+                if (state.progress != null) Small("${(state.progress * 100).toInt()} %")
                 Small("Lass das Handy neben der Uhr liegen.")
                 Second("Abbrechen", click = p.cancel)
             }
@@ -303,9 +318,12 @@ internal val DIALOG = 280.dp
                     }
                 }
             }
-        }
+        } }
     }
-    if (state !is Firmware.State.Idle) return
+    Appear(p.takeIf { state is Firmware.State.Idle }) { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Others(it, older) { older = !older } } }
+}
+/** Alles unter der neusten Version der Uhr; während eines Updates ausgeblendet. */
+@Composable private fun Others(p: UpdatePage, older: Boolean, turnOlder: () -> Unit) {
     PhoneApp(p.app)
     Card {
         Title("Eigene Version für die Uhr")
@@ -315,7 +333,7 @@ internal val DIALOG = 280.dp
     val all = p.releases?.getOrNull().orEmpty()
     if (all.isNotEmpty()) Card {
         Title("Alle Versionen der Uhr")
-        AnimatedVisibility(older) {
+        AnimatedVisibility(older, enter = androidx.compose.animation.fadeIn(soft()) + androidx.compose.animation.expandVertically(soft()), exit = androidx.compose.animation.fadeOut(soft(QUICK)) + androidx.compose.animation.shrinkVertically(soft())) {
             Column {
                 for (r in all) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(r.version); Small(r.date) }
@@ -323,7 +341,7 @@ internal val DIALOG = 280.dp
                 }
             }
         }
-        Second(if (older) "Ausblenden" else "Anzeigen") { older = !older }
+        Second(if (older) "Ausblenden" else "Anzeigen", click = turnOlder)
     }
 }
 
@@ -350,11 +368,10 @@ internal val DIALOG = 280.dp
 @Composable private fun PhoneApp(p: AppPage) = Card {
     Title("Handy-App")
     Small("Installiert: ${p.version}")
-    when (val state = p.state) {
+    Swap(p.state, { it::class }) { state -> when (state) {
         is Firmware.State.Busy -> {
             Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            if (state.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else LinearProgressIndicator({ state.progress }, Modifier.fillMaxWidth())
+            Bar(state.progress)
             Small("Nach dem Installieren schliesst sich die App. Öffne sie danach wieder.")
             Second("Abbrechen", click = p.cancel)
         }
@@ -374,7 +391,7 @@ internal val DIALOG = 280.dp
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable private fun Settings(p: SettingsPage) {
@@ -402,11 +419,10 @@ internal val DIALOG = 280.dp
     Card {
         Title("Sprache")
         Small("Mit dem Sprachpaket wandelt das Handy deine Aufnahmen auch ohne Internet in Text um.")
-        when (val state = p.speech.state) {
+        Swap(p.speech.state, { it::class }) { state -> when (state) {
             is Firmware.State.Busy -> {
                 Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                if (state.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else LinearProgressIndicator({ state.progress }, Modifier.fillMaxWidth())
+                Bar(state.progress)
             }
             is Firmware.State.Done -> {
                 Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = if (state.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
@@ -414,7 +430,7 @@ internal val DIALOG = 280.dp
                 Second(if (state.ok) "Weiter" else "Noch einmal versuchen", click = if (state.ok) p.speech.close else p.speech.load)
             }
             else -> Second("Deutsch herunterladen", click = p.speech.load)
-        }
+        } }
     }
     Card {
         Title("Hilfe")
@@ -441,8 +457,10 @@ internal val DIALOG = 280.dp
             }
         })
 }
-@Composable internal fun Toggle(name: String, on: Boolean, change: (Boolean) -> Unit) =
-    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable internal fun Toggle(name: String, on: Boolean, change: (Boolean) -> Unit) {
+    val tick = rememberSwitchTick()
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) { tick(it); change(it) }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f).padding(end = 12.dp))
         Switch(on, null)
     }
+}

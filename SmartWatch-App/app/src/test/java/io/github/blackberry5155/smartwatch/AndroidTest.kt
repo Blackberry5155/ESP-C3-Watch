@@ -275,6 +275,38 @@ class AndroidTest {
         compose.onNodeWithText("Musik").assertIsDisplayed(); compose.onNodeWithText("3,4 MB, 28.04.2026").assertIsDisplayed(); compose.onNodeWithText("Wird geladen, 42 %").assertIsDisplayed()
         compose.onNodeWithText("Datei vom Handy hierher laden").assertIsNotEnabled()
     }
+    /** Hält die Uhr der Animationen an und schaut mitten in die Wechsel. */
+    @Test fun uebergaenge() {
+        val files = mutableStateOf(WatchFiles.State()); val now = mutableStateOf(connected.copy(firmware = "2.8.0"))
+        compose.setContent { SmartWatchTheme(true) {
+            Main(WatchPage(now.value, emptyList(), null, emptyList(), false, {}, {}, {}, {}, {}, {}, files = FilesPage(files.value)),
+                LookPage(now.value, Customizer.State(Look()), emptyList(), { null }, {}, {}, {}, null, {}, {}),
+                UpdatePage(now.value, Firmware.State.Idle, null, emptyList(), Firmware.MAIN, {}, {}, {}, {}, {}, {}, AppPage("1", Firmware.State.Idle, null, {}, {}, {})),
+                SettingsPage(now.value, emptyList(), emptyList(), { _, _ -> }, true, {}, SpeechCard(), {}, {}, {}))
+        } }
+        compose.waitForIdle(); compose.mainClock.autoAdvance = false
+        fun go(ms: Int) = repeat(ms / 16) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); compose.waitForIdle(); compose.mainClock.advanceTimeByFrame() }
+        fun part(name: String) { go(160); shoot("weg-$name") }
+        fun end() = go(1500)
+        val list = listOf(WatchFile("/Musik", true), WatchFile("/notiz.txt", false, 812))
+        files.value = WatchFiles.State(true, "/", list); part("dateien"); end()
+        compose.onNodeWithText("notiz.txt").assertIsDisplayed(); compose.onNodeWithText("Verbunden").assertDoesNotExist()
+        files.value = WatchFiles.State(true, "/Musik", listOf(WatchFile("/Musik/a.mp3", false, 5))); part("ordner"); end()
+        compose.onNodeWithText("a.mp3").assertIsDisplayed(); compose.onNodeWithText("notiz.txt").assertDoesNotExist()
+        // Beim Schliessen steht noch der letzte Inhalt da, und Zurück gehört schon nicht mehr dieser Seite
+        files.value = WatchFiles.State(); go(80); compose.onNodeWithText("a.mp3").assertExists()
+        compose.runOnUiThread { assertFalse(compose.activity.onBackPressedDispatcher.hasEnabledCallbacks()) }
+        end(); compose.onNodeWithText("a.mp3").assertDoesNotExist(); compose.onNodeWithText("Verbunden").assertIsDisplayed()
+        now.value = now.value.copy(connected = false, asleep = true); part("schlaf"); end()
+        compose.onNodeWithText("Uhr schläft").assertIsDisplayed(); compose.onNodeWithText("Verbunden").assertDoesNotExist()
+        compose.onNodeWithText("Apps").performClick(); part("apps"); compose.onNodeWithText("Einstellungen").performClick(); go(48); compose.onNodeWithText("Uhr").performClick(); end()
+        compose.onNodeWithText("Uhr schläft").assertIsDisplayed(); compose.onNodeWithText("Hilfe").assertDoesNotExist(); compose.onNodeWithText("Auf der Uhr").assertDoesNotExist()
+        compose.mainClock.autoAdvance = true
+    }
+    private fun shoot(name: String) = File(File(System.getProperty("java.io.tmpdir"), "smartwatch-bilder").apply { mkdirs() }, "$name.png").outputStream().use {
+        val view = compose.activity.window.decorView
+        compose.runOnUiThread { Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { b -> view.draw(android.graphics.Canvas(b)) } }.compress(Bitmap.CompressFormat.PNG, 90, it)
+    }
     @Test fun dateiBild() {
         val f = WatchFile("/bilder/d0000001.565", false, 411640)
         page("datei", 0, false, connected.copy(firmware = "2.8.0"), true, files = FilesPage(WatchFiles.State(true, "/bilder", listOf(f), file = f, look = WatchFiles.Look.Picture(Pictures(app).bitmap("d0000001")!!))))

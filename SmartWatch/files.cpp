@@ -353,6 +353,7 @@ static void filesOpen(lv_obj_t *t)
         const Kind kind = kindOf(list.name(i));
         lv_obj_t *c = box(p, 354, 72, 20, 0x1A1A1E, 0, 0);
         lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+        pressable(c, 5);
         lv_obj_add_event_cb(c, onRow, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_align(label(c, e.folder ? LV_SYMBOL_DIRECTORY : kind == K_PICTURE ? LV_SYMBOL_IMAGE : kind == K_OTHER ? LV_SYMBOL_FILE : LV_SYMBOL_AUDIO,
                            &font_de_20, e.folder ? 0xE8B339 : 0xBBBBBB), LV_ALIGN_LEFT_MID, 20, 0);

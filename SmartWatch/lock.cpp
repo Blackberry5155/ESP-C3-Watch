@@ -56,11 +56,12 @@ static void setLost(bool on)
 }
 static void setWrong(uint32_t n) { wrong = n; prefs.putUInt("falsch", n); if (!n) waitUntil = 0; }
 
-static void removeView()
+static void removeView(Way way = STILL)           // STILL: ohne Bewegung
 {
     if (!view) return;
     if (shown == LIGHT) { uiForceBrightness(-1); uiDarkBattery(false); }
-    lv_obj_del_async(view);
+    motionFinish();
+    if (way == STILL) lv_obj_del_async(view); else uiLeave(view, way, true);
     view = nullptr;
 }
 static void unlock()
@@ -69,7 +70,7 @@ static void unlock()
     entered = "";
     setWrong(0);
     if (lost) { setLost(false); lockReport(); }   // die Handy-App zeigt es an
-    removeView();
+    removeView(TO_TOP);                           // gibt frei, was dahinter liegt
     if (news && !uiInCall() && !overlay) uiShowMessages();
     news = false;
 }
@@ -77,6 +78,7 @@ static void lock()
 {
     if (active || !hash.length()) return;
     active = true;
+    motionFinish();                               // zeigt sonst noch einen Moment die Seite von vorher
     news = false;
     entered = "";
     if (overlay && !overlayLocked) closeOverlay();
@@ -132,6 +134,7 @@ static void onKey(lv_event_t *e)
         wait();
         vibrate(VIB_SHORT);
         setText(title, "Falsche PIN");
+        shake(title);
     }
     String s;
     for (unsigned i = 0; i < entered.length(); i++) s += i ? " " LV_SYMBOL_BULLET : LV_SYMBOL_BULLET;
@@ -141,7 +144,8 @@ static void onLight(lv_event_t *) { show(LIGHT); }
 static bool faceVisible() { return !overlay && uiOnClock(); }
 static void show(View v)
 {
-    removeView();
+    const bool pad = v == PAD && view && shown == FACE;
+    removeView(pad ? TO_BOTTOM : STILL);
     shown = v;
     shownOpen = v == FACE && faceVisible();
     touchedAt = millis();
@@ -170,6 +174,7 @@ static void show(View v)
             lv_obj_align(b, LV_ALIGN_TOP_MID, (i % 3 - 1) * 114, 114 + i / 3 * 78);
         }
         lv_obj_align(button(view, "Licht", onLight, nullptr, 150, 0x6B5200), LV_ALIGN_BOTTOM_MID, 0, -8);
+        if (pad) uiEnter(view, FROM_BOTTOM);
         return;
     }
     lv_obj_add_event_cb(view, onFace, LV_EVENT_CLICKED, nullptr);

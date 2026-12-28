@@ -176,6 +176,13 @@ Ist das Display aus, schläft die ganze Uhr, siehe „Schlaf bei dunklem Display
 - **Mikrofon und Lautsprecher** sind schon ab dem Start in Ruhe.
 - **Handy nicht in Reichweite:** Die Uhr sucht es weiterhin alle 5 Minuten, aber zwei von drei Malen nur 10 statt 25 Sekunden lang.
 
+## Bewegungen
+Ab Firmware 2.12.0 gleiten die Seiten: Apps wachsen aus ihrem Symbol, Zurück schiebt nach rechts weg, das Zifferblatt kommt von oben über die Seite. Das Display wird weich hell und dunkel, die Ringe füllen sich beim Einschalten. Alles ist in weniger als einer Sekunde fertig; nur bei Anruf und Wecker läuft eine Welle, bis zu einer Minute. Im Energiesparmodus wechselt alles ohne Bewegung.
+
+Eine Seite wird dafür einmal in ein Bild gezeichnet und dann nur noch verschoben (`motion.cpp`). Neue Bewegungen brauchen immer ein Ende, sonst läuft der Prozessor dauernd mit vollem Takt.
+
+Die Handy-App (ab 1.12.0, `Motion.kt`) richtet sich nach „Animationen entfernen“ in den Android-Einstellungen.
+
 ## Grenzen
 - Google Maps: nur Abbiegehinweise vom Handy, keine Karte.
 - Dateien: Webseite mit Passwort, aber ohne Verschlüsselung. Nur in vertrauten Netzen oder über den Hotspot nutzen.

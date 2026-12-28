@@ -17,8 +17,7 @@ class SpeechPackTest {
     }
     private val none = Languages(listOf("en-US"), emptyList(), listOf("en-US", "de-AT", "de-DE"))
     private fun run(f: Fake): Firmware.State.Done = runBlocking {
-        val scope = CoroutineScope(Dispatchers.Default)
-        val p = SpeechPack(scope, 50) { f }
+        val p = SpeechPack(this, 50) { f }                      // läuft im selben Faden: Der zweite Tipp kommt sicher, bevor der erste fertig ist
         p.start(); p.start()
         withTimeout(5000) { while (p.state.value !is Firmware.State.Done) delay(5) }
         delay(20); assertEquals(1, f.closed)

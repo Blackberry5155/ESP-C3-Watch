@@ -61,7 +61,7 @@ bool alarmRinging() { return view; }
 static void quiet()
 {
     if (!view) return;
-    lv_obj_del_async(view);
+    uiLeave(view, TO_BOTTOM);
     view = nullptr;
     vibrateEnd(VIB_WAKE);
 }
@@ -95,6 +95,8 @@ static void ring(bool timer)
     b = button(view, "Stopp", onStop, nullptr, 330, 0xA32626);
     lv_obj_set_height(b, 84);
     lv_obj_align(b, LV_ALIGN_TOP_MID, 0, 358);
+    pulse(b, 0xE0524F, 60);
+    uiEnter(view, FROM_BOTTOM);
     vibrate(VIB_WAKE);
     uiWantScreen();
     uiWake();
@@ -251,6 +253,7 @@ static void open(lv_obj_t *t)
         const Alarm &a = settings.alarms[i];
         lv_obj_t *c = box(p, 354, 104, 24, 0x1A1A1E, 0, 0);
         lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+        pressable(c, 5);
         lv_obj_add_event_cb(c, onEdit, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         char time[8];
         snprintf(time, sizeof(time), "%02d:%02d", a.minutes / 60, a.minutes % 60);

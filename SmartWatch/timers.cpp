@@ -165,6 +165,7 @@ static void open(lv_obj_t *t)
     for (size_t i = 0; i < settings.timers.size(); i++) {
         lv_obj_t *c = box(p, 354, 92, 24, 0x1A1A1E, 0, 0);
         lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+        pressable(c, 5);
         lv_obj_add_event_cb(c, onStart, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_align(nameLabel(c, settings.timers[i].name, 0xFFFFFF), LV_ALIGN_TOP_LEFT, 20, 12);
         lv_obj_align(label(c, lengthText(settings.timers[i].seconds).c_str(), &font_de_28, accentColor()), LV_ALIGN_BOTTOM_LEFT, 20, -10);

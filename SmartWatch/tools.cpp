@@ -172,6 +172,7 @@ static void notesOpen(lv_obj_t *t)
         lv_obj_set_style_min_height(c, 60, 0);
         lv_obj_set_style_pad_ver(c, 16, 0);
         lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+        pressable(c, 5);
         lv_obj_add_event_cb(c, onNote, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *tick = box(c, 28, 28, 8, n.done ? 0x1E7F3C : 0x1A1A1E, n.done ? 0x1E7F3C : GREY, 2);
         lv_obj_align(tick, LV_ALIGN_LEFT_MID, 18, 0);
@@ -367,6 +368,11 @@ static void diceTick()
     if (!rolls) return;
     rolls--;
     showRoll();
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(diceArea); i++) {
+        lv_obj_t *d = lv_obj_get_child(diceArea, i);
+        if (rolls) lv_obj_set_style_translate_y(d, i % 2 == rolls % 2 ? -10 : 8, 0);          // hüpfen, bis sie liegen
+        else rise(d, -14);
+    }
     if (!rolls) vibrate(VIB_SHORT);
 }
 

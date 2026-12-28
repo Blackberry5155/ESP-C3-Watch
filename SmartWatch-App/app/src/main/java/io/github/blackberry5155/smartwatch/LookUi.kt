@@ -2,6 +2,11 @@ package io.github.blackberry5155.smartwatch
 
 import android.graphics.Bitmap
 import android.graphics.RectF
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -128,17 +133,21 @@ internal val COLORS = listOf(0xFFFFFF, 0x22E6E0, 0x2F9BFF, 0x7A5CFF, 0xE05CFF, 0
     }
 }
 
-@Composable private fun Preview(look: Look, background: Bitmap?, watch: WatchState) {
-    val face = previewFace(look, watch)
-    Canvas(Modifier.width(158.dp).aspectRatio(SHAPE).clip(RoundedCornerShape(37.dp)).semantics { contentDescription = "Vorschau des Zifferblatts" }) {
-        drawIntoCanvas {
-            it.save()
-            it.scale(size.width / Pictures.WIDTH, size.height / Pictures.HEIGHT)
-            face.draw(it.nativeCanvas, background)
-            it.restore()
+private class Shown(val look: Look, val background: Bitmap?)
+/** Ein anderes Zifferblatt oder Bild blendet über, Farben folgen dem Finger sofort. */
+@Composable private fun Preview(look: Look, background: Bitmap?, watch: WatchState) =
+    AnimatedContent(Shown(look, background), Modifier.width(158.dp).aspectRatio(SHAPE).clip(RoundedCornerShape(37.dp)).background(Color.Black).semantics { contentDescription = "Vorschau des Zifferblatts" },
+        { fadeIn(soft()) togetherWith fadeOut(soft(NORMAL, 60)) }, label = "vorschau", contentKey = { Triple(it.look.face, it.look.custom, it.background) }) { one ->
+        val face = previewFace(one.look, watch)
+        Canvas(Modifier.fillMaxSize()) {
+            drawIntoCanvas {
+                it.save()
+                it.scale(size.width / Pictures.WIDTH, size.height / Pictures.HEIGHT)
+                face.draw(it.nativeCanvas, one.background)
+                it.restore()
+            }
         }
     }
-}
 private const val OFF = -1
 private const val FRESH = 100
 /** Mit echten Schritten und echtem Akku; 10:09:36, weil die Zeiger so am wenigsten verdecken. */
@@ -194,16 +203,19 @@ private const val FRESH = 100
 
 @Composable internal fun Choice(name: String, on: Boolean, click: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) colors.secondaryContainer else colors.surfaceContainer)
-        .selectable(on, role = Role.RadioButton, onClick = click), Alignment.Center) {
-        Text(name, color = if (on) colors.onSecondaryContainer else colors.onSurface, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+    val tick = rememberTick()
+    val back by animateColorAsState(if (on) colors.secondaryContainer else colors.surfaceContainer, soft(), label = "wahl")
+    val front by animateColorAsState(if (on) colors.onSecondaryContainer else colors.onSurface, soft(), label = "schrift")
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(back)
+        .selectable(on, role = Role.RadioButton) { if (!on) tick(); click() }, Alignment.Center) {
+        Text(name, color = front, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
     }
 }
 @Composable internal fun Status(p: LookPage) {
     val s = p.state
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(6.dp)) {
         when {
-            s.progress != null -> { Small("Bild wird übertragen"); LinearProgressIndicator({ s.progress }, Modifier.fillMaxWidth()) }
+            s.progress != null -> { Small("Bild wird übertragen"); Bar(s.progress) }
             s.error != null -> Small(s.error, MaterialTheme.colorScheme.error)
             s.waiting && !p.watch.awake -> Small("Wird übernommen, sobald die Uhr wach ist.")
         }
@@ -266,9 +278,10 @@ private const val FRESH = 100
 
 @Composable private fun Slide(name: String, value: Int, low: Int, high: Int, step: Int, text: (Int) -> String, live: (Int) -> Unit = {}, done: (Int) -> Unit) {
     var now by remember(value) { mutableIntStateOf(value.coerceIn(low, high)) }
+    val tick = rememberTick(); val coarse = (high - low) / step <= 40                // feine Regler würden nur brummen
     Column {
         Row(Modifier.fillMaxWidth()) { Text(name, Modifier.weight(1f)); Text(text(now), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Slider(now.toFloat(), { v -> val next = (v / step).roundToInt() * step; if (next != now) { now = next; live(next) } },
+        Slider(now.toFloat(), { v -> val next = (v / step).roundToInt() * step; if (next != now) { now = next; if (coarse) tick(); live(next) } },
             Modifier.semantics { contentDescription = name; stateDescription = text(now) }, valueRange = low.toFloat()..high.toFloat(), onValueChangeFinished = { done(now) })
     }
 }
