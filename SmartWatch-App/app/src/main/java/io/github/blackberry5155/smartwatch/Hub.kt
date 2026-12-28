@@ -57,6 +57,7 @@ object Hub : BleLink.Events {
     lateinit var outbox: Outbox; private set
     lateinit var messages: Messages; private set
     lateinit var photos: Photos; private set
+    lateinit var speech: SpeechPack; private set
     lateinit var assistant: Assistant; private set
     lateinit var pictures: Pictures; private set
     lateinit var custom: Customizer; private set
@@ -82,6 +83,7 @@ object Hub : BleLink.Events {
         music = Music(app, ble::send)
         gps = Gps(app, ble::send)
         finder = Finder(app)
+        speech = SpeechPack(scope) { SpeechPack.Android(app) }
         photos = Photos(app, scope, ble::send) { id, jpeg -> withContext(Dispatchers.Default) { ble.photo(id, jpeg) } }
         messages = Messages(app, settings, photos, ble::send)
         outbox = Outbox(app, settings, messages, contacts) { ble.ready && normal && ble.sendNow(it) }

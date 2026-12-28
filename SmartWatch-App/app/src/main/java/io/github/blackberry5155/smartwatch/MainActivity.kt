@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
             val lock by Hub.lock.state.collectAsState()
             val files by Hub.files.state.collectAsState()
             val music by Hub.player.state.collectAsState()
+            val speech by Hub.speech.state.collectAsState()
             val update by AppUpdate.state.collectAsState()
             var releases by remember { mutableStateOf<Result<Firmware.Releases>?>(null) }
             val scope = rememberCoroutineScope()
@@ -152,7 +153,7 @@ class MainActivity : ComponentActivity() {
                         AppPage(BuildConfig.VERSION_NAME, update, releases?.getOrNull()?.app, { AppUpdate.install(this, it) }, { AppUpdate.cancel(this) },
                             { AppUpdate.state.value = Firmware.State.Idle })),
                     SettingsPage(watch, steps, apps, { pkg, on -> Hub.messages.enable(pkg, on); loadApps() }, quiet,
-                        { quiet = it; Hub.settings.edit().putBoolean("dnd", it).apply() }, { Speech(this).download() }, ::shareLog,
+                        { quiet = it; Hub.settings.edit().putBoolean("dnd", it).apply() }, SpeechCard(speech, Hub.speech::start, Hub.speech::close, ::speechSettings), ::shareLog,
                         { WatchService.stop(this); Hub.pair(null) }, ::appInfo,
                         BackupPage(backup, saving, { saveBackup.launch("SmartWatch-Sicherung-${java.time.LocalDate.now()}.json") }, { openBackup.launch(arrayOf("*/*")) }, ::restore) { backup = null })
                 )
@@ -195,6 +196,9 @@ class MainActivity : ComponentActivity() {
         )
     }
     private fun appInfo() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    private fun speechSettings() {
+        for (action in listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_SETTINGS)) if (runCatching { startActivity(Intent(action)) }.isSuccess) return
+    }
     private fun installed(pkg: String) = runCatching { packageManager.getPackageInfo(pkg, 0) }.isSuccess
 
     // ---------- Uhr suchen ----------

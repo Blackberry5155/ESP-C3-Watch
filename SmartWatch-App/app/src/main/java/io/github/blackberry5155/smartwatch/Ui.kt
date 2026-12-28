@@ -59,9 +59,10 @@ class AppPage(
     val version: String, val state: Firmware.State, val releases: List<Firmware.Release>?,
     val install: (Firmware.Release) -> Unit, val cancel: () -> Unit, val close: () -> Unit
 )
+class SpeechCard(val state: Firmware.State = Firmware.State.Idle, val load: () -> Unit = {}, val close: () -> Unit = {}, val settings: () -> Unit = {})
 class SettingsPage(
     val watch: WatchState, val steps: List<Step>, val apps: List<AppSwitch>, val enable: (String, Boolean) -> Unit, val quiet: Boolean,
-    val setQuiet: (Boolean) -> Unit, val speech: () -> Unit, val shareLog: () -> Unit, val forget: () -> Unit, val appInfo: () -> Unit, val backup: BackupPage = BackupPage()
+    val setQuiet: (Boolean) -> Unit, val speech: SpeechCard, val shareLog: () -> Unit, val forget: () -> Unit, val appInfo: () -> Unit, val backup: BackupPage = BackupPage()
 )
 /** [found]: gelesene Datei, die noch bestätigt werden muss. */
 class BackupPage(val found: Backup.Content? = null, val busy: Boolean = false, val save: () -> Unit = {}, val open: () -> Unit = {}, val apply: () -> Unit = {}, val cancel: () -> Unit = {})
@@ -401,7 +402,19 @@ internal val DIALOG = 280.dp
     Card {
         Title("Sprache")
         Small("Mit dem Sprachpaket wandelt das Handy deine Aufnahmen auch ohne Internet in Text um.")
-        Second("Deutsch herunterladen", click = p.speech)
+        when (val state = p.speech.state) {
+            is Firmware.State.Busy -> {
+                Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (state.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LinearProgressIndicator({ state.progress }, Modifier.fillMaxWidth())
+            }
+            is Firmware.State.Done -> {
+                Text(state.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = if (state.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                if (!state.ok) Second("Spracheinstellungen öffnen", click = p.speech.settings)
+                Second(if (state.ok) "Weiter" else "Noch einmal versuchen", click = if (state.ok) p.speech.close else p.speech.load)
+            }
+            else -> Second("Deutsch herunterladen", click = p.speech.load)
+        }
     }
     Card {
         Title("Hilfe")

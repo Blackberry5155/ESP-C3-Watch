@@ -139,17 +139,10 @@ class Speech(private val context: Context) {
         }
     }
 
-    fun download() {
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) { Hub.toast("Dieses Handy erkennt Sprache nur über das Internet"); return }
-        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        r.triggerModelDownload(intent())
-        Hub.toast("Deutsch wird geladen, falls es noch fehlt")
-    }
-
     companion object {
         private const val RATE = 16000
-        private fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        fun intent(language: String = "de-DE") = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
     }
 }

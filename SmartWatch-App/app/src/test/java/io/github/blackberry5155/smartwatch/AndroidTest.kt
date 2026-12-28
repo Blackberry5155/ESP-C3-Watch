@@ -244,7 +244,7 @@ class AndroidTest {
                 Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}, lockPage(), files = files),
                     LookPage(watch, live?.let { Customizer.State(it.value, !watch.awake) } ?: look, emptyList(), { Pictures(app).bitmap(it) }, change, {}, {}, photo, {}, {}),
                     UpdatePage(watch, state, releases, branches, branch.value, { branch.value = it }, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
-                    SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}, backupPage()), tab)
+                    SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, speechCard, {}, {}, {}, backupPage()), tab)
             } }
         }
         if (state is Firmware.State.Busy || phone is Firmware.State.Busy) compose.mainClock.autoAdvance = false
@@ -257,6 +257,15 @@ class AndroidTest {
         }
     }
     private val connected get() = WatchState("a", true, 87, "2.0.0", (0L..6L).associate { LocalDate.now().minusDays(it).format(DateTimeFormatter.BASIC_ISO_DATE) to (4200 + it.toInt() * 1337 % 7000) })
+    private var speechCard = SpeechCard()
+    @Test fun sprachpaket() {
+        var tries = 0; var opened = 0
+        speechCard = SpeechCard(Firmware.State.Done(false, "Das Handy lädt das Sprachpaket nicht über diese App."), { tries++ }, {}, { opened++ })
+        page("sprache", 4, true, connected, true) {
+            compose.onNodeWithText("Noch einmal versuchen").performScrollTo().performClick(); compose.onNodeWithText("Spracheinstellungen öffnen").performScrollTo().performClick()
+        }
+        assertEquals(1, tries); assertEquals(1, opened)
+    }
     @Test fun uhr() { page("uhr", 0, true, connected, true); compose.onNodeWithText("Uhr suchen").assertIsDisplayed() }
     @Test fun dateien() {
         val new = connected.copy(firmware = "2.8.0")
