@@ -50,11 +50,25 @@ static void share()
     if (!(++count & 63)) breathe();
 }
 static const uint32_t CAPS = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-static void *jsMalloc(void *, size_t n) { share(); return heap_caps_malloc(n, CAPS); }
-static void *jsCalloc(void *, size_t n, size_t size) { share(); return heap_caps_calloc(n, size, CAPS); }
-static void *jsRealloc(void *, void *p, size_t n) { share(); return heap_caps_realloc(p, n, CAPS); }
-static void jsFree(void *, void *p) { heap_caps_free(p); }
-static size_t jsSize(const void *p) { return p ? heap_caps_get_allocated_size((void *)p) : 0; }
+// Die Engine nutzt jedes Byte, das jsSize() meldet. heap_caps_get_allocated_size() zählt aber auch Platz hinter der Prüfmarke
+// des Speichers mit: Dort zu schreiben startet die Uhr neu. Darum steht die verlangte Grösse vor jedem Block.
+static const size_t HEAD = 8;
+static void *sized(void *p, size_t n) { if (!p) return nullptr; *(size_t *)p = n; return (uint8_t *)p + HEAD; }
+static void *jsMalloc(void *, size_t n) { share(); return n > SIZE_MAX - HEAD ? nullptr : sized(heap_caps_malloc(n + HEAD, CAPS), n); }
+static void *jsCalloc(void *, size_t n, size_t size)
+{
+    share();
+    if (size && n > (SIZE_MAX - HEAD) / size) return nullptr;
+    return sized(heap_caps_calloc(1, n * size + HEAD, CAPS), n * size);
+}
+static void jsFree(void *, void *p) { if (p) heap_caps_free((uint8_t *)p - HEAD); }
+static void *jsRealloc(void *o, void *p, size_t n)
+{
+    if (!p) return jsMalloc(o, n);
+    share();
+    return n > SIZE_MAX - HEAD ? nullptr : sized(heap_caps_realloc((uint8_t *)p - HEAD, n + HEAD, CAPS), n);
+}
+static size_t jsSize(const void *p) { return p ? *(const size_t *)((const uint8_t *)p - HEAD) : 0; }
 
 // ---------- Hilfen ----------
 static string text(JSValueConst v)
