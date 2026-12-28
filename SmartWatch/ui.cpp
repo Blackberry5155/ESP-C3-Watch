@@ -1670,7 +1670,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     setScreen = screenPower;
     setBrightness = brightness;
     applyPower();
-    pinMode(0, INPUT_PULLUP);
+    bootPinBegin();
     esp_timer_create_args_t boot = {};
     boot.callback = pollBoot;
     boot.name = "boot";

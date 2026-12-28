@@ -55,6 +55,15 @@ void sleepShowMissed()
     settings = before;
 }
 
+// gpio_wakeup_enable() stellt die Taste auf „meldet, solange gedrückt“. Das übersteht einen Neustart, und pinMode()
+// schaltet daraus eine Unterbrechung ein: Wer BOOT hielt, legte damit einen Kern lahm, bis der Wachhund neu startete
+void bootPinBegin()
+{
+    gpio_intr_disable(BOOT);
+    gpio_set_intr_type(BOOT, GPIO_INTR_DISABLE);
+    pinMode(BOOT, INPUT_PULLUP);
+}
+
 // Für die Fehlersuche: „step“ sagt, wie weit das Einschlafen kam, „since“, wann es begann
 static const char *woke = nullptr;                // so kam die Uhr aus dem Tiefschlaf
 static void powerDown(uint64_t us)
@@ -139,7 +148,7 @@ static void afterRestart(int reason)
     nextCheck = time(nullptr) + CHECK_EVERY;
     pinMode(MOTOR, OUTPUT);
     firstReset = CAUSE + reason;
-    pinMode(BOOT, INPUT_PULLUP);                  // noch gedrückt? Sonst weckte die Taste sofort wieder
+    bootPinBegin();                               // noch gedrückt? Sonst weckte die Taste sofort wieder
     for (uint32_t start = millis(); !digitalRead(BOOT) && millis() - start < 20000;) delay(10);
     sleepUntilCheck();
 }
@@ -149,7 +158,7 @@ void sleepResume()
     if (reason != ESP_RST_DEEPSLEEP) return afterRestart(reason);
     retries = 0;
     rtc_gpio_deinit(BOOT);
-    pinMode(BOOT, INPUT_PULLUP);
+    bootPinBegin();
     if (startNow) { startNow = false; plan = 0; woke = "Taste bei Kontrolle"; return; }   // während der Kontrolle geweckt: jetzt normal starten
     if (alarmDue()) { alarmSince(planAlarm - 1); plan = 0; woke = "Wecker"; return; }        // normal starten, klingeln tut alarm.cpp
     settings.vibration = wantVibration;

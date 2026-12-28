@@ -35,6 +35,7 @@ static bool doze(uint32_t ms)                     // false = doch nicht geschlaf
     esp_light_sleep_start();
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     gpio_wakeup_disable(BOOT);
+    gpio_set_intr_type(BOOT, GPIO_INTR_DISABLE);  // bliebe sonst stehen, siehe bootPinBegin()
     lvgl_port_unlock();
     naps++;
     delay(2);

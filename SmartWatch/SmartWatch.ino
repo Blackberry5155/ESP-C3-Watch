@@ -102,6 +102,7 @@ void setup()
     heap_caps_malloc_extmem_enable(512);          // internen Speicher fuer Funk und SD freihalten
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);   // Schweiz
     tzset();
+    bootPinBegin();                               // vor dem Touch: der schaltet die Unterbrechungen ein
     sleepResume();
     reportBegin();
 

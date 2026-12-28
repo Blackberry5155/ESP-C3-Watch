@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.7.4";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.7.5";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
@@ -203,6 +203,7 @@ void listenEnd();
 static const uint32_t BOOT_HOLD_MS = 3000;
 void sleepResume();                           // ganz am Anfang von setup(): kehrt nur zurück, wenn die Uhr starten soll
 void sleepNow(void (*screenPower)(bool on));  // kehrt nicht zurück
+void bootPinBegin();                          // BOOT einrichten, ohne Unterbrechung
 void sleepHolding(bool on);                    // BOOT wird schon länger gehalten; false = doch losgelassen
 enum { WHY_HANG, WHY_BLE_OFF, WHY_BLE_ON };
 void reportRestart(uint32_t why);             // neu starten und danach sagen, warum
