@@ -33,6 +33,7 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 ### Schlaf bei dunklem Display
 - Sobald das Display aus ist, schläft die Uhr und trennt Bluetooth. BOOT weckt sie sofort, das Handy ist nach einigen Sekunden wieder verbunden, am schnellsten bei geöffneter App. Verlauf, Timer und Schritte laufen weiter.
 - Alle 5 Minuten verbindet sie sich kurz und vibriert, wenn es neue Nachrichten gibt.
+- **Ruhezeit** (Handy-App unter **Anpassen** oder an der Uhr unter **Einstellungen**, ab Firmware 2.6.0): Dann schaut sie nur alle 30 Minuten nach und vibriert nicht für Nachrichten. Wecker, Timer und Anrufe melden sich trotzdem.
 - **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 5 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 15 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
 - Navigationsansagen, Musikanzeige, Tempo und **Uhr suchen** gehen nur bei eingeschaltetem Display.
 - Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild ankommt, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
@@ -60,6 +61,7 @@ In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken s
 | App | Das kann sie |
 |---|---|
 | Wecker | bis zu 8, einmal oder an Wochentagen, einstellbar an Uhr und Handy. Vibriert auch aus dem Tiefschlaf und bei ausgeschalteter Vibration. BOOT oder **Schlummern** gibt 10 Minuten mehr. Ohne Reaktion versucht er es im Abstand von 10 Minuten, insgesamt dreimal |
+| Timer | bis zu 8 mit eigenem Namen, am Handy unter **Apps → Timer** angelegt. Mehrere laufen gleichzeitig, auch im Schlaf (ab Firmware 2.6.0) |
 | Licht | weisses oder rotes Display mit voller Helligkeit, geht nach 5 Minuten aus |
 | Rechner | Grundrechenarten mit Klammern |
 | Notizen | bis zu 20 zum Abhaken, am Handy oder an der Uhr geschrieben |
@@ -73,14 +75,23 @@ Der Wecker braucht die Uhrzeit vom Handy: Nach leerem Akku muss sich die Uhr zue
 
 ## Anpassen
 In der Handy-App auf der Seite **Anpassen** (ab Firmware 2.3.0). Die Vorschau zeigt sofort, wie es aussieht. Schläft die Uhr, übernimmt sie die Änderungen bei der nächsten Verbindung.
-- **Zifferblatt:** Sport, Digital oder Schlicht.
-- **Hintergrund:** eigenes Foto mit wählbarem Ausschnitt oder eines der mitgelieferten Bilder, dazu **Abdunkeln**, damit die Schrift lesbar bleibt. Er erscheint nur auf dem Zifferblatt und braucht eine SD-Karte in der Uhr.
+- **Zifferblatt:** Sport, Digital, Schlicht, Termine, Groß oder Klassisch. Die letzten drei gibt es ab Firmware 2.6.0; Termine zeigt den nächsten Termin und Wecker.
+- **Selbst gestalten** (ab Firmware 2.6.0): Uhrzeit, Zeiger, Datum, Schritte, Akku, Wetter, Termin, Wecker und mehr mit dem Finger verschieben, Grösse und Farbe wählen. Bis zu 6 eigene lassen sich speichern.
+- **Hintergrund:** eigenes Foto mit wählbarem Ausschnitt (das Zifferblatt liegt dabei schon darüber) oder eines der mitgelieferten Bilder, dazu **Abdunkeln**, damit die Schrift lesbar bleibt. Er erscheint nur auf dem Zifferblatt und braucht eine SD-Karte in der Uhr.
 - **Farben:** Zeiger (oder Uhrzeit), Ringe und Text einzeln und frei.
 - **Anzeigen:** Schritte, Wetter, Akku, Nachrichtenzähler, Datum, Digitalzeit und Sekunden einzeln ein- und ausblenden.
 - **Schnellantworten:** bis zu 8 eigene Texte zum Antworten.
 - **Einstellungen der Uhr:** Helligkeit, Display-Zeit, Schrittziel, Vibration, 24 Stunden, mph, WLAN und Energiesparmodus.
 
 Fast alles davon steht auch an der Uhr unter **Einstellungen**. Eigene Fotos, freie Farben und die Texte der Schnellantworten gehen nur am Handy. Die Bilder liegen auf der Uhr in `/bilder`; gelöschte räumt die Uhr bei der nächsten Verbindung weg.
+
+## Sperre
+In der Handy-App auf der Seite **Uhr** (ab Firmware 2.6.0). Zuerst eine PIN mit 4 bis 8 Ziffern festlegen, dann gibt es zwei Schalter:
+- **Uhr jetzt sperren:** gesperrt, bis du es ausschaltest oder die PIN an der Uhr eingibst. Schläft die Uhr, gilt es ab der nächsten Verbindung, meist innert 5 Minuten, in Ruhezeit und Tiefschlaf innert 30.
+- **Bei jedem Einschalten sperren:** Nach jedem Einschalten des Displays verlangt die Uhr die PIN.
+
+Gesperrt bleiben Zifferblatt, Wecker und Licht benutzbar. Neue Nachrichten und Anrufe meldet die Uhr ohne Namen und Text; annehmen geht erst nach der PIN. Nach fünf falschen Eingaben wartet sie 30 Sekunden, danach jedes Mal doppelt so lange, höchstens 32 Minuten.
+PIN vergessen: in der Handy-App eine neue festlegen. Was die Sperre nicht kann, steht unter [Sicherheit](../README.md#sicherheit).
 
 ## WhatsApp und Signal
 Die App **Nachrichten** zeigt oben, wer zuletzt geschrieben hat (grün: WhatsApp, blau: Signal). **Alle Kontakte** öffnet das Telefonbuch mit allen, die WhatsApp oder Signal haben. Meldungen anderer Apps stehen unter **Mitteilungen**.
@@ -100,7 +111,13 @@ Auf der Seite **Gemini** die Frage sprechen oder tippen. Die Handy-App tippt sie
 
 ## Schritte
 Der Bewegungssensor der Uhr zählt, auch bei ausgeschaltetem Display. Oben auf dem Zifferblatt stehen die Schritte von heute, der Ring aussen zeigt das Tagesziel (**Einstellungen → Schrittziel**, ab Werk 10000).
-Gezählt wird ab 10 Schritten am Stück. Alle 10 Minuten gehen die Schritte an die Handy-App.
+Gezählt wird ab 10 Schritten am Stück. Alle 10 Minuten gehen die Schritte an die Handy-App. Sie zeigt sie auf der Seite **Uhr** nach Woche und Monat; ein Tipp auf einen Balken zeigt den Tag.
+
+## Akkuverlauf
+Die Uhr notiert den Akkustand laufend, auch im Schlaf, und gibt ihn bei jeder Verbindung weiter (ab Firmware 2.6.0). Die Seite **Uhr** zeigt die Kurve der letzten 2 oder 7 Tage und schätzt daraus, wie lange der Akku noch reicht.
+
+## Sicherung
+In der Handy-App unter **Einstellungen → Sicherung**. Die Datei enthält Zifferblätter, eigene Bilder, Apps, Wecker, Timer, Notizen, Antworten, Schritte und Akkuverlauf, aber keine PIN, Nachrichten oder Kopplung. Sie ist nicht verschlüsselt. Beim Wiederherstellen ersetzt sie die Einstellungen; eine schlafende Uhr übernimmt sie bei der nächsten Verbindung.
 
 ## Navigation einrichten
 In Google Maps die Route mit **Starten** beginnen; die Vorschau reicht nicht. In der Handy-App muss unter **Mitteilungen** Maps eingeschaltet sein, falls es dort steht.

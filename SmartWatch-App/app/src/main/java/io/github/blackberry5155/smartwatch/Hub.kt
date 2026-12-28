@@ -10,6 +10,7 @@ import android.widget.Toast
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
+import java.io.File
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
@@ -35,7 +36,7 @@ object Log {
 data class WatchState(
     val address: String? = null, val connected: Boolean = false, val battery: Int = -1, val firmware: String? = null,
     val steps: Map<String, Int> = emptyMap(), val finding: Boolean = false, val asleep: Boolean = false,
-    val trust: Trust = Trust.OK
+    val trust: Trust = Trust.OK, val nap: Int = 5, val charges: List<Charge> = emptyList()
 ) {
     val awake get() = connected && !asleep
 }
@@ -58,6 +59,9 @@ object Hub : BleLink.Events {
     lateinit var assistant: Assistant; private set
     lateinit var pictures: Pictures; private set
     lateinit var custom: Customizer; private set
+    lateinit var lock: WatchLock; private set
+    lateinit var backup: Backup; private set
+    private lateinit var battery: BatteryLog
     private lateinit var beacon: Beacon
     private var timer: Job? = null
     private var resting: Job? = null
@@ -84,7 +88,10 @@ object Hub : BleLink.Events {
             override fun send(line: String) = ble.sendNow(line)
             override suspend fun picture(id: String, pixels: ByteArray, progress: (Float) -> Unit) = withContext(Dispatchers.Default) { ble.picture(id, pixels, progress) }
         })
-        watch.value = WatchState(settings.getString("address", null), steps = loadSteps())
+        lock = WatchLock(settings) { ble.ready && normal && ble.sendNow(it) }
+        battery = BatteryLog(File(app.filesDir, "akku.txt"))
+        backup = Backup(settings, pictures, custom, battery)
+        watch.value = WatchState(settings.getString("address", null), steps = loadSteps(), charges = battery.all)
     }
 
     /** false während der kurzen Kontrolle im Schlafmodus: Dann will die Uhr nur Mitteilungen. */
@@ -104,7 +111,8 @@ object Hub : BleLink.Events {
         watch.value.address?.let(ble::forget)
         settings.edit().putString("address", address).apply()
         custom.forget()
-        watch.value = WatchState(address, steps = watch.value.steps, trust = if (address == null) Trust.OK else Trust.CODE)
+        lock.forget()
+        watch.value = WatchState(address, steps = watch.value.steps, charges = watch.value.charges, trust = if (address == null) Trust.OK else Trust.CODE)
         if (address == null) ble.disconnect() else { WatchService.start(context); ble.pair(address) }
     }
     /** Dieselbe Uhr neu koppeln. */
@@ -121,6 +129,7 @@ object Hub : BleLink.Events {
     override fun onLost() {
         scope.launch {
             normal = false
+            lock.lostConnection()
             greeted?.cancel()
             timer?.cancel()
             gps.power(false)
@@ -142,6 +151,7 @@ object Hub : BleLink.Events {
         when (type) {
             "nap" -> {
                 Log.add("Uhr: schläft")
+                watch.value = watch.value.copy(nap = j.optInt("m", 5).coerceIn(1, 120))
                 sleeps(true)                     // danach meldet BleLink die Trennung
                 if (calls.ringing) ringing(true)
             }
@@ -156,7 +166,14 @@ object Hub : BleLink.Events {
             "music" -> music.act(action)
             "findPhone" -> finder.ring(j.optBoolean("n"))
             "gps_power" -> gps.power(j.optBoolean("status"))
-            "steps" -> saveSteps(j.getInt("d").toString(), j.getInt("n"))
+            "steps" -> saveSteps(StepHistory.parse("${j.getInt("d")}:${j.getInt("n")}"))
+            "stepDays" -> saveSteps(StepHistory.parse(j.getString("v")))
+            "battery" -> {
+                val saved = withContext(Dispatchers.IO) { battery.add(j.getString("v")) }
+                watch.value = watch.value.copy(charges = battery.all)
+                saved?.let { ble.send(Protocol.line("batteryAck", "at" to it)) }
+            }
+            "lock" -> lock.report(j)
             "voice" -> assistant.voice(j.getLong("id"), j.getString("k") == "ask", j.optBoolean("new"), j.getInt("n"))
             "ask" -> assistant.ask(j.getLong("id"), j.getString("msg"), j.optBoolean("new"))
             "camera" -> {
@@ -172,7 +189,7 @@ object Hub : BleLink.Events {
         watch.value = watch.value.copy(asleep = on)
         resting?.cancel()
         // Zwei Kontrollen verpasst: Die Uhr ist wohl nicht mehr in der Nähe
-        if (on) resting = scope.launch { delay(12 * 60_000); watch.value = watch.value.copy(asleep = false) }
+        if (on) resting = scope.launch { delay((2L * watch.value.nap + 2) * 60_000); watch.value = watch.value.copy(asleep = false) }
     }
     private fun greet(firmware: String?, sleeping: Boolean) {
         Log.add("Uhr: Firmware ${firmware ?: "alt"}${if (sleeping) ", kurze Kontrolle" else ""}")
@@ -227,13 +244,18 @@ object Hub : BleLink.Events {
         watch.value = watch.value.copy(finding = on)
     }
 
+    suspend fun restore(content: Backup.Content) {
+        backup.apply(content, ::saveSteps)
+        watch.value = watch.value.copy(charges = battery.all)
+    }
+
     private fun loadSteps(): Map<String, Int> {
         val j = JSONObject(settings.getString("steps", "{}")!!)
         return j.keys().asSequence().associateWith { j.getInt(it) }
     }
-    private fun saveSteps(day: String, count: Int) {
-        if (day.length != 8) return
-        val all = (watch.value.steps + (day to maxOf(count, watch.value.steps[day] ?: 0))).toSortedMap().entries.toList().takeLast(60).associate { it.key to it.value }
+    private fun saveSteps(new: Map<String, Int>) {
+        if (new.isEmpty()) return
+        val all = StepHistory.merge(watch.value.steps, new)
         settings.edit().putString("steps", JSONObject(all).toString()).apply()
         watch.value = watch.value.copy(steps = all)
     }

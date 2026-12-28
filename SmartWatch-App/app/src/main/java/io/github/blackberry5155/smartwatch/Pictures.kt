@@ -37,13 +37,19 @@ class Pictures(private val context: Context) {
             val m = Matrix().apply { setRectToRect(area, RectF(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat()), Matrix.ScaleToFit.FILL) }
             drawBitmap(photo, m, Paint(Paint.FILTER_BITMAP_FLAG))
         }
-        val id = MessageDigest.getInstance("SHA-256").digest(raw(out)).take(4).joinToString("") { "%02x".format(it) }
-        val temp = File(folder, "neu")
-        temp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        if (!temp.renameTo(file(id))) throw Problem("Das Bild liess sich nicht speichern.")
-        own().drop(MAX_OWN).forEach(::remove)
+        val id = name(out)
+        keep(id) { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return id
     }
+    private fun keep(id: String, write: (java.io.OutputStream) -> Unit) {
+        val temp = File(folder, "neu")
+        temp.outputStream().use(write)
+        if (!temp.renameTo(file(id))) throw Problem("Das Bild liess sich nicht speichern.")
+        own().drop(MAX_OWN).forEach(::remove)
+    }
+    /** Für die Sicherung. */
+    fun png(id: String): ByteArray? = if (ID.matches(id)) file(id).takeIf { it.exists() }?.readBytes() else null
+    fun put(id: String, png: ByteArray) { if (ID.matches(id) && id !in own()) keep(id) { it.write(png) } }
     fun remove(id: String) { if (ID.matches(id)) file(id).delete() }
 
     companion object {
@@ -51,6 +57,8 @@ class Pictures(private val context: Context) {
         const val HEIGHT = 502
         const val MAX_OWN = 24
         private val ID = Regex("[0-9a-f]{8}")
+        /** Gleiches Bild, gleicher Name. */
+        fun name(b: Bitmap) = MessageDigest.getInstance("SHA-256").digest(raw(b)).take(4).joinToString("") { "%02x".format(it) }
         private val BAYER = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 
         /** RGB565, höheres Byte zuerst. Das Raster verhindert Streifen in Farbverläufen. */

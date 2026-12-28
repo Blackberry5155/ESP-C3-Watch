@@ -11,11 +11,14 @@ Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, da
 - **Anrufe:** Vibration und Anzeige, auch wenn die Uhr schläft
 - **Gemini:** Frage sprechen oder tippen, die Antwort steht auf der Uhr. Läuft über die Gemini-App am Handy, ohne API-Schlüssel
 - **Navigation:** Abbiegehinweise aus Google Maps und eine Karte von OpenStreetMap
-- **Alltag:** Schritte, Tempo, Musik, Wecker, Taschenlampe, Stoppuhr, Timer und Handysuche
+- **Alltag:** Schritte, Tempo, Musik, Wecker, Taschenlampe, Stoppuhr, mehrere Timer mit Namen und Handysuche
 - **App-Store:** in der Handy-App wählen, welche Apps die Uhr zeigt und in welcher Reihenfolge. Dazu gibt es Rechner, Notizen, Wetter, Kalender, Kamera-Auslöser, Würfel, Snake und 2048
-- **Anpassen:** Zifferblatt, eigenes Hintergrundbild, Farben, Anzeigen und Schnellantworten in der App wählen
+- **Anpassen:** sechs Zifferblätter oder ein selbst gestaltetes, eigenes Hintergrundbild, Farben, Anzeigen und Schnellantworten
+- **Sperre:** PIN für die Uhr, auch vom Handy aus
+- **Verlauf:** Schritte nach Woche und Monat und die Akkukurve der Uhr
+- **Sicherung:** alle Einstellungen in eine Datei sichern und wiederherstellen
 - **Updates:** Uhr und App holen neue Versionen von GitHub, die Uhr nimmt auch eine eigene `.bin`-Datei
-- **Schlaf:** Bei dunklem Display schläft die Uhr und schaut alle 5 Minuten nach Nachrichten
+- **Schlaf:** Bei dunklem Display schläft die Uhr und schaut alle 5 Minuten nach Nachrichten, in der Ruhezeit alle 30 Minuten und ohne Vibration
 
 ## Was du brauchst
 - Waveshare ESP32-S3-Touch-AMOLED-2.06
@@ -51,7 +54,7 @@ Danach gehen Updates kabellos über die App.
 2. In der App **Uhr suchen** antippen und **Bangle.js xxxx** wählen.
 3. Die 6 Ziffern, die die Uhr zeigt, innert 30 Sekunden am Handy eingeben.
 
-![Die App: Übersicht, Anpassen und Update](docs/app.png)
+![Die App: Schritte und Akkuverlauf, Anpassen und ein eigenes Zifferblatt](docs/app.png)
 
 ## Bedienen
 | Aktion | So geht es |
@@ -76,9 +79,12 @@ Geschützt ist:
 - **Echte Uhr:** Die App prüft bei jeder Verbindung ein Geheimnis, das sie beim Koppeln bekommen hat. Stimmt es nicht, sendet sie nichts.
 - **Updates:** Die App lädt nur aus den Releases dieses Repositorys und nur mit passender Prüfsumme. Die Uhr installiert erst nach dem Antippen von **Installieren**.
 - **Dateiseite:** Passwort und Schutz gegen fremde Webseiten, bei jedem Öffnen neu.
+- **Sperre:** Mit einer PIN zeigt die gesperrte Uhr weder Namen noch Texte von Nachrichten. Nach fünf falschen Eingaben wartet sie immer länger, auch nach einem Neustart.
 
 Das solltest du wissen:
-- **Uhr verloren oder gestohlen:** Sie hat keine Bildschirmsperre. Wer sie hat, sieht Nachrichten und auch Codes aus Mitteilungen, solange dein Handy in der Nähe ist. Tippe dann in der App auf **Uhr entfernen**.
+- **Uhr verloren oder gestohlen:** Ohne PIN sieht jeder, der sie hat, Nachrichten und auch Codes aus Mitteilungen, solange dein Handy in der Nähe ist. Sperre sie in der App unter **Uhr → Sperre**; das wirkt nur, wenn die Uhr noch in Reichweite ist und sich meldet. Tippe sonst auf **Uhr entfernen**.
+- **Grenzen der PIN:** Sie hält Neugierige ab, nicht jemanden mit Werkzeug: Über USB lässt sich der Speicher auslesen und eine andere Firmware aufspielen, und die SD-Karte ist lesbar. Das Zifferblatt bleibt sichtbar, auch ein Termin darauf.
+- **Sicherungsdatei:** Sie ist nicht verschlüsselt. Notizen, Antworten und eigene Bilder stehen lesbar darin, PIN und Kopplung nicht.
 - **Speicher:** Das WLAN-Passwort liegt unverschlüsselt in der Uhr, Kontakte und Notizen unverschlüsselt auf der SD-Karte.
 - **Dateiseite:** Sie nutzt HTTP. Wer im selben Netz ist, kann Dateien mitlesen. Nimm den Hotspot der Uhr oder ein Netz, dem du vertraust.
 - **Firmware:** Die Uhr prüft keine Signatur. Installiere eigene `.bin`-Dateien nur, wenn du weisst, woher sie kommen.

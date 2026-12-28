@@ -54,8 +54,8 @@ import kotlin.math.roundToInt
     }
     var part by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.padding(space).fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp).selectableGroup(), Arrangement.spacedBy(8.dp)) {
-            listOf("Apps", "Wecker", "Notizen").forEachIndexed { i, name -> Box(Modifier.weight(1f)) { Choice(name, part == i) { part = i } } }
+        FlowRow(Modifier.fillMaxWidth().padding(16.dp).selectableGroup(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 4) {
+            listOf("Apps", "Wecker", "Timer", "Notizen").forEachIndexed { i, name -> Box(Modifier.weight(1f)) { Choice(name, part == i) { part = i } } }
         }
         key(part) {
             val scroll = rememberScrollState()
@@ -63,8 +63,10 @@ import kotlin.math.roundToInt
             Column(Modifier.weight(1f).onSizeChanged { height = it.height }.verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
                 Status(p)
                 when (part) {
-                    0 -> Apps(look.apps.filter { WatchApp.of(it) != null }, scroll, { height }) { edit -> p.change { it.copy(apps = edit(it.apps)) } }
+                    0 -> Apps(look.apps.filter { WatchApp.of(it) != null }, p.new, scroll, { height }) { edit -> p.change { it.copy(apps = edit(it.apps)) } }
                     1 -> Alarms(look) { edit -> p.change { it.copy(alarms = edit(it.alarms)) } }
+                    2 -> if (p.new) Timers(look) { edit -> p.change { it.copy(timers = edit(it.timers)) } }
+                        else Card { Title("Timer"); Small("Timer mit Namen gehen ab Firmware ${Look.FIRMWARE}."); Big("Uhr aktualisieren", click = openUpdate) }
                     else -> Notes(look) { edit -> p.change { it.copy(notes = edit(it.notes)) } }
                 }
             }
@@ -73,8 +75,8 @@ import kotlin.math.roundToInt
 }
 
 // ---------- Apps ----------
-@Composable private fun Apps(apps: List<String>, scroll: ScrollState, viewport: () -> Int, change: ((List<String>) -> List<String>) -> Unit) {
-    val rest = WatchApp.ALL.filter { it.id !in apps }
+@Composable private fun Apps(apps: List<String>, new: Boolean, scroll: ScrollState, viewport: () -> Int, change: ((List<String>) -> List<String>) -> Unit) {
+    val rest = WatchApp.ALL.filter { it.id !in apps && (new || it.id !in WatchApp.NEW) }
     Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(vertical = 16.dp)) {
             Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp)) {
@@ -211,6 +213,57 @@ private const val NEW = 100
             }
             Small(if (days == 0) "Kein Tag gewählt: klingelt nur einmal." else dayText(days))
             Big("Speichern") { save(WakeTime(time.hour * 60 + time.minute, days)) }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                TextButton(close, Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") }
+                if (now != null) TextButton(delete, Modifier.heightIn(min = 48.dp)) { Text("Löschen", color = colors.error) }
+            }
+        }
+    }
+}
+
+// ---------- Timer ----------
+internal fun lengthText(s: Int) = listOfNotNull(if (s >= 3600) "${s / 3600} Std." else null, if (s / 60 % 60 > 0) "${s / 60 % 60} Min." else null, if (s % 60 > 0) "${s % 60} Sek." else null).joinToString(" ")
+
+@Composable private fun Timers(look: Look, change: ((List<Countdown>) -> List<Countdown>) -> Unit) = Card {
+    var open by rememberSaveable { mutableIntStateOf(-1) }
+    Title("Timer")
+    Small("Zum Starten auf der Uhr antippen. Es können mehrere gleichzeitig laufen, auch im Schlaf.")
+    look.timers.forEachIndexed { i, t ->
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Bearbeiten", role = Role.Button) { open = i }.heightIn(min = 64.dp).padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(t.name); Small(lengthText(t.seconds)) }
+            Text("Ändern", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    if (look.timers.size < Look.MAX_TIMERS) Second("Neuer Timer") { open = NEW } else Small("Mehr als ${Look.MAX_TIMERS} Timer passen nicht auf die Uhr.")
+    if ("timers" !in look.apps) Small("Die App Timer ist nicht auf der Uhr. Hole sie auf der Seite Apps.")
+    val now = look.timers.getOrNull(open)
+    if (now != null || open == NEW) TimerDialog(now, { open = -1 }, { val i = open; open = -1; change { all -> all.filterIndexed { k, _ -> k != i } } }) { new ->
+        val i = open
+        open = -1
+        change { all -> if (now == null) all + new else all.mapIndexed { k, t -> if (k == i) new else t } }
+    }
+}
+@Composable private fun TimerDialog(now: Countdown?, close: () -> Unit, delete: () -> Unit, save: (Countdown) -> Unit) = Dialog(close) {
+    val colors = MaterialTheme.colorScheme
+    var name by rememberSaveable { mutableStateOf(now?.name.orEmpty()) }
+    val start = now?.seconds ?: 300
+    var h by rememberSaveable { mutableStateOf("${start / 3600}") }
+    var m by rememberSaveable { mutableStateOf("${start / 60 % 60}") }
+    var s by rememberSaveable { mutableStateOf("${start % 60}") }
+    val hours = h.toIntOrNull() ?: 0; val minutes = m.toIntOrNull() ?: 0; val rest = s.toIntOrNull() ?: 0
+    val seconds = hours * 3600 + minutes * 60 + rest
+    val fine = seconds in 1 until 24 * 3600
+    Surface(shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerHigh) {
+        Column(Modifier.width(DIALOG + 40.dp).verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+            Title(if (now == null) "Neuer Timer" else "Timer ändern")
+            OutlinedTextField(name, { name = it.take(Look.MAX_TIMER) }, Modifier.fillMaxWidth(), label = { Text("Name, zum Beispiel Pasta") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                @Composable fun field(text: String, label: String, set: (String) -> Unit) = OutlinedTextField(text, { set(it.filter { c -> c in '0'..'9' }.take(2)) }, Modifier.weight(1f), label = { Text(label, maxLines = 1) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, imeAction = ImeAction.Next))
+                field(h, "Std.") { h = it }; field(m, "Min.") { m = it }; field(s, "Sek.") { s = it }
+            }
+            Small(if (seconds == 0) "Wie lange soll er laufen?" else if (!fine) "Höchstens 23 Std. 59 Min. 59 Sek." else lengthText(seconds), if (fine || seconds == 0) colors.onSurfaceVariant else colors.error)
+            Big("Speichern", fine) { save(Countdown(seconds, Look.timerName(name))) }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 TextButton(close, Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") }
                 if (now != null) TextButton(delete, Modifier.heightIn(min = 48.dp)) { Text("Löschen", color = colors.error) }

@@ -8,6 +8,8 @@ import org.json.JSONObject
 /** Ein Wecker. [minutes] seit Mitternacht, [days]: Bit 0 = Montag bis Bit 6 = Sonntag, 0 = nur einmal. */
 data class WakeTime(val minutes: Int, val days: Int = 0, val on: Boolean = true)
 data class Memo(val done: Boolean, val text: String)
+/** Ein gespeicherter Timer der Uhr. */
+data class Countdown(val seconds: Int, val name: String)
 
 /** Alles, was sich an der Uhr einstellen lässt. Namen und Grenzen wie in settings.cpp der Firmware. */
 data class Look(
@@ -17,24 +19,57 @@ data class Look(
     val brightness: Int = 80, val timeout: Int = 30, val goal: Int = 10000, val hour24: Boolean = true, val mph: Boolean = false,
     val saver: Boolean = false, val wifi: Boolean = true, val popup: Boolean = true, val vibration: Boolean = true,
     val replies: List<String> = listOf("Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später"),
-    val apps: List<String> = WatchApp.FIRST, val alarms: List<WakeTime> = emptyList(), val notes: List<Memo> = emptyList()
+    val apps: List<String> = WatchApp.FIRST, val alarms: List<WakeTime> = emptyList(), val notes: List<Memo> = emptyList(),
+    val timers: List<Countdown> = listOf(Countdown(540, "Pasta"), Countdown(2700, "Wäsche")), val faces: List<FaceLayout> = emptyList(), val custom: Int = 0,
+    val quiet: Boolean = false, val quietFrom: Int = 22 * 60, val quietTo: Int = 7 * 60, val lockWake: Boolean = false
 ) {
+    /** null: eines der drei fest gezeichneten Zifferblätter. */
+    val layout: FaceLayout? get() = if (face == CUSTOM) faces.getOrNull(custom) else FaceLayout.BUILT_IN.getOrNull(face - AGENDA)
+    fun faceName() = layout?.name ?: NAMES.getOrElse(face) { NAMES[SPORT] }
+    /** Werte aus einer Datei auf das begrenzen, was die Uhr annimmt. */
+    fun clean(): Look {
+        val ids = apps.filter { WatchApp.of(it) != null }.distinct()
+        return copy(dim = dim.coerceIn(0, 80), brightness = brightness.coerceIn(10, 100), timeout = timeout.coerceIn(10, 120), goal = goal.coerceIn(1000, 30000),
+            replies = replies.map { Protocol.watchName(it).take(MAX_REPLY) }.filter(String::isNotEmpty).distinct().take(MAX_REPLIES),
+            apps = ids + WatchApp.ALL.filter { it.fixed && it.id !in ids }.map { it.id }, alarms = alarms.take(MAX_ALARMS),
+            notes = notes.map { Memo(it.done, noteText(it.text)) }.filter { it.text.isNotEmpty() }.let { all -> (minOf(all.size, MAX_NOTES) downTo 0).first { fits(all.take(it)) }.let(all::take) },
+            timers = timers.map { it.copy(name = timerName(it.name)) }.take(MAX_TIMERS), faces = faces.take(MAX_FACES))
+    }
+    /** Speichert ein eigenes Zifferblatt ([at] = null: neu) und zeigt es an. */
+    fun keep(at: Int?, one: FaceLayout): Look {
+        val all = if (at != null && at in faces.indices) faces.toMutableList().also { it[at] = one } else if (faces.size < MAX_FACES) faces + one else return this
+        return copy(faces = all, custom = at?.takeIf { it in faces.indices } ?: all.lastIndex, face = CUSTOM)
+    }
+    fun drop(at: Int): Look = if (at !in faces.indices) this else copy(
+        faces = faces.filterIndexed { i, _ -> i != at }, face = if (face == CUSTOM && custom == at) DIGITAL else face,
+        custom = if (custom > at) custom - 1 else if (custom == at) 0 else custom)
+
+
     fun fields(): Map<String, Any> = mapOf(
         "face" to face, "hands" to hex(hands), "rings" to hex(rings), "text" to hex(text), "bg" to bg, "dim" to dim,
         "seconds" to seconds, "digital" to digital, "steps" to steps, "weather" to weather, "battery" to battery, "messages" to messages, "date" to date,
         "brightness" to brightness, "timeout" to timeout, "goal" to goal, "hour24" to hour24, "mph" to mph,
         "saver" to saver, "wifi" to wifi, "popup" to popup, "vibration" to vibration, "replies" to replies.joinToString("\n"),
-        "apps" to apps.joinToString("\n"), "alarms" to alarms.joinToString("\n") { "${it.minutes}:${it.days}:${if (it.on) 1 else 0}" }, "notes" to joined(notes)
+        "apps" to apps.joinToString("\n"), "alarms" to alarms.joinToString("\n") { "${it.minutes}:${it.days}:${if (it.on) 1 else 0}" }, "notes" to joined(notes),
+        "timers" to timers.joinToString("\n") { "${it.seconds}:${it.name}" }, "faces" to faces.joinToString("\n") { it.text() }, "custom" to custom,
+        "quiet" to quiet, "quietFrom" to quietFrom, "quietTo" to quietTo, "lockWake" to lockWake
     )
 
     companion object {
-        const val SPORT = 0; const val DIGITAL = 1; const val SIMPLE = 2
+        const val SPORT = 0; const val DIGITAL = 1; const val SIMPLE = 2; const val AGENDA = 3; const val CUSTOM = 6
+        val NAMES = listOf("Sport", "Digital", "Schlicht")
+        /** Ab dieser Firmware: Timer mit Namen, eigene Zifferblätter, Ruhezeit und Sperre. */
+        const val FIRMWARE = "2.6.0"
+        const val MAX_TIMERS = 8
+        const val MAX_FACES = 6
         const val MAX_REPLIES = 8
         const val MAX_REPLY = 80
         const val MAX_ALARMS = 8
         const val MAX_NOTES = 20
         private const val MAX_NOTE = 159                     // Bytes, wie in settings.cpp
         private fun joined(notes: List<Memo>) = notes.joinToString("\n") { (if (it.done) "1" else "0") + it.text }
+        const val MAX_TIMER = 40
+        fun timerName(text: String) = Protocol.watchName(text).take(MAX_TIMER).trim().ifEmpty { "Timer" }
         /** So, wie die Uhr eine Notiz speichern und anzeigen kann. */
         fun noteText(text: String): String {
             var s = Protocol.watchName(text)
@@ -49,7 +84,7 @@ data class Look(
             val d = Look()
             fun color(name: String, other: Int) = j.optString(name).toIntOrNull(16) ?: other
             return Look(
-                j.optInt("face", d.face).coerceIn(SPORT, SIMPLE), color("hands", d.hands), color("rings", d.rings), color("text", d.text), j.optString("bg"),
+                j.optInt("face", d.face).coerceIn(SPORT, CUSTOM), color("hands", d.hands), color("rings", d.rings), color("text", d.text), j.optString("bg"),
                 j.optInt("dim", d.dim).coerceIn(0, 80), j.optBoolean("seconds", true), j.optBoolean("digital", true), j.optBoolean("steps", true),
                 j.optBoolean("weather", true), j.optBoolean("battery", true), j.optBoolean("messages", true), j.optBoolean("date", true),
                 j.optInt("brightness", d.brightness), j.optInt("timeout", d.timeout), j.optInt("goal", d.goal), j.optBoolean("hour24", true), j.optBoolean("mph"),
@@ -60,7 +95,13 @@ data class Look(
                     val p = line.split(':').mapNotNull(String::toIntOrNull)
                     if (p.size == 3 && p[0] in 0 until 24 * 60 && p[1] in 0..127) WakeTime(p[0], p[1], p[2] != 0) else null
                 },
-                j.optString("notes").split('\n').filter { it.length > 1 }.map { Memo(it[0] == '1', it.drop(1)) }
+                j.optString("notes").split('\n').filter { it.length > 1 }.map { Memo(it[0] == '1', it.drop(1)) },
+                if (j.has("timers")) j.getString("timers").split('\n').mapNotNull { line ->
+                    val seconds = line.substringBefore(':', "").toIntOrNull()
+                    if (seconds != null && seconds in 1 until 24 * 3600) Countdown(seconds, line.substringAfter(':')) else null
+                } else d.timers,
+                j.optString("faces").split('\n').mapNotNull(FaceLayout::parse), j.optInt("custom").coerceIn(0, MAX_FACES - 1),
+                j.optBoolean("quiet"), j.optInt("quietFrom", d.quietFrom).coerceIn(0, 1439), j.optInt("quietTo", d.quietTo).coerceIn(0, 1439), j.optBoolean("lockWake")
             )
         }
     }
@@ -105,6 +146,13 @@ class Customizer(private val store: SharedPreferences, private val scope: Corout
         val old = before.fields()
         for ((k, v) in edit(before).fields()) if (old[k] != v) pending.put(k, v)
         save(); show(state.value.progress, null)
+        flush()
+    }
+    /** Alles aus einer Sicherung übernehmen, auch wenn diese Uhr noch nie verbunden war. */
+    fun restore(look: Look) {
+        if (state.value.look != null) return change { look }
+        pending = JSONObject(look.fields())
+        save(); show()
         flush()
     }
     fun forget() {

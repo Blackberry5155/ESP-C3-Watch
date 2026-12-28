@@ -170,7 +170,11 @@ class AndroidTest {
         phone("IDLE")
         assertEquals(listOf(true, true, false, false), rings)
     }
+    /** Kommt eine Seite nicht zur Ruhe, soll das schnell auffallen. */
+    @org.junit.Before fun patience() { Class.forName("androidx.test.espresso.IdlingPolicies").getMethod("setMasterPolicyTimeout", Long::class.java, java.util.concurrent.TimeUnit::class.java).invoke(null, 15L, java.util.concurrent.TimeUnit.SECONDS) }
     private var dialog = false
+    private var lockPage: () -> LockPage = { LockPage() }
+    private var backupPage: () -> BackupPage = { BackupPage() }
     private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle, phone: Firmware.State = Firmware.State.Idle,
                      look: Customizer.State = Customizer.State(Look()), scale: Float = 1f, photo: Bitmap? = null, start: String = Firmware.MAIN, change: ((Look) -> Look) -> Unit = {}, then: () -> Unit = {}) {
         fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
@@ -183,10 +187,10 @@ class AndroidTest {
             val branch = remember { mutableStateOf(start) }
             val density = androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, scale)) { SmartWatchTheme(dark) {
-                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}),
+                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}, lockPage()),
                     LookPage(watch, live?.let { Customizer.State(it.value, !watch.awake) } ?: look, emptyList(), { Pictures(app).bitmap(it) }, change, {}, {}, photo, {}, {}),
                     UpdatePage(watch, state, releases, branches, branch.value, { branch.value = it }, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
-                    SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}), tab)
+                    SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, {}, {}, {}, {}, backupPage()), tab)
             } }
         }
         if (state is Firmware.State.Busy || phone is Firmware.State.Busy) compose.mainClock.autoAdvance = false
@@ -230,7 +234,7 @@ class AndroidTest {
     @Test fun anpassen() {
         var look = Look(bg = "d0000001")
         page("anpassen", 2, true, fresh, true, look = Customizer.State(look), change = { look = it(look) }) {
-            compose.onNodeWithText("Digital").performClick(); assertEquals(Look.DIGITAL, look.face)
+            compose.onNodeWithText("Digital").performScrollTo().performClick(); assertEquals(Look.DIGITAL, look.face)
             compose.onNodeWithContentDescription("Bild 2").performScrollTo().performClick(); assertEquals("d0000002", look.bg)
             compose.onNodeWithText("Wetter").performScrollTo().performClick(); assertFalse(look.weather)
             compose.onNodeWithText("Neue Antwort").performScrollTo().performTextInput("Komme später 🙂")
@@ -277,10 +281,10 @@ class AndroidTest {
     // ---------- Apps, Wecker, Notizen ----------
     private val newest get() = connected.copy(firmware = "2.5.0")
     /** Wie die Uhr: Jede Änderung ist gleich wieder zu sehen. */
-    private fun store(name: String, dark: Boolean, first: Look, watch: WatchState = newest, scale: Float = 1f, then: (() -> Look) -> Unit) {
+    private fun store(name: String, dark: Boolean, first: Look, watch: WatchState = newest, scale: Float = 1f, tab: Int = 1, then: (() -> Look) -> Unit) {
         val state = mutableStateOf(first)
         live = state
-        page(name, 1, dark, watch, true, scale = scale, change = { state.value = Look.from(org.json.JSONObject(it(state.value).fields())) }) { then { state.value } }
+        page(name, tab, dark, watch, true, scale = scale, change = { state.value = Look.from(org.json.JSONObject(it(state.value).fields())) }) { then { state.value } }
         live = null
     }
     private fun part(name: String) { compose.onNode(hasText(name) and SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.RadioButton)).performClick() }
@@ -289,7 +293,7 @@ class AndroidTest {
         compose.onNodeWithContentDescription("Musik entfernen").performScrollTo().performClick(); assertFalse("music" in look().apps)
         compose.onNodeWithContentDescription("Mehr entfernen").assertDoesNotExist()
         compose.onNodeWithContentDescription("Würfel hinzufügen").performScrollTo().performClick()
-        assertEquals(listOf("messages", "ai", "nav", "speed", "timer", "alarm", "light", "dice", "more", "settings"), look().apps)
+        assertEquals(listOf("messages", "ai", "nav", "speed", "timer", "timers", "alarm", "light", "dice", "more", "settings"), look().apps)
         // Ziehen: Gemini zwei Plätze nach unten, dann ganz nach oben hinaus
         fun drag(app: String, rows: Float) { compose.onNodeWithContentDescription("$app verschieben").performScrollTo().performTouchInput { down(center); val d = 64 * density * rows; repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(0f, d / 20 + if (it == 0) (if (d > 0) 1 else -1) * viewConfiguration.touchSlop else 0f)) }; up() }; compose.waitForIdle() }
         drag("Gemini", 2f); assertEquals(listOf("messages", "nav", "speed", "ai", "timer"), look().apps.take(5))
@@ -358,6 +362,137 @@ class AndroidTest {
         assertSame(google[1], ScreenText.shutter(google)); assertNull(ScreenText.shutter(google - google[1]))
         assertEquals("Take photo", ScreenText.shutter(listOf(i("", "Settings"), i("", "Take photo")))!!.description)
     }
+    // ---------- Akku, Schritte, Sperre ----------
+    private val watch26 get(): WatchState {
+        val m = System.currentTimeMillis() / 60_000
+        val charges = (0..330).map { i -> val h = i / 2.0; val on = h in 40.0..42.0 || h in 105.0..107.0
+            Charge(m - (330 - i) * 30L, (if (h < 40) 95 - h * 1.9 else if (on) 60.0 + (h % 5) * 15 else if (h < 105) 100 - (h - 42) * 1.3 else 98 - (h - 107) * 1.1).toInt().coerceIn(3, 100), on) }
+        val steps = (0L..75L).associate { StepHistory.key(LocalDate.now().minusDays(it)) to (3200 + it.toInt() * 1337 % 9500) }
+        return connected.copy(firmware = "2.6.0", steps = steps, charges = charges)
+    }
+    @Test fun verlauf() = page("verlauf", 0, true, watch26, true) {
+        compose.onNodeWithText("Reicht noch etwa", true).performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("Akkuverlauf", true).performScrollTo().performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.5f)) }
+        compose.onNodeWithText("Reicht noch etwa", true).assertDoesNotExist()
+        compose.onNodeWithText("7 Tage").performClick(); compose.onNodeWithText("Reicht noch etwa", true).assertExists()
+        compose.onNodeWithContentDescription("Woche danach").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Woche davor").performScrollTo().performClick(); compose.onNodeWithText("Letzte Woche").assertExists()
+        compose.onNodeWithContentDescription("Schritte pro Tag", true).performScrollTo().performTouchInput { click(androidx.compose.ui.geometry.Offset(width - 5f, height * 0.5f)) }
+        compose.onNodeWithText("Sonntag", true).assertExists()
+    }
+    @Test fun verlaufMonat() = page("verlauf-monat", 0, false, watch26, true, scale = 1.3f) { compose.onNodeWithText("Monat").performScrollTo().performClick(); compose.onNodeWithContentDescription("Monat davor").performClick(); compose.onNodeWithText("7 Tage").performScrollTo() }
+    @Test fun verlaufGross() = page("verlauf-gross", 0, true, watch26, true, scale = 2f) { compose.onNodeWithText("Schritte").performScrollTo(); compose.onNodeWithContentDescription("Schritte pro Tag", true).performScrollTo() }
+    @Test fun sperre() {
+        var pin = ""; var lost = false; var wake = false
+        val state = mutableStateOf(WatchLock.State())
+        lockPage = { LockPage(state.value, wake, { pin = it; state.value = WatchLock.State(true, false, true) }, { state.value = WatchLock.State() }, { lost = it; state.value = state.value.copy(lost = it) }, { wake = it }) }
+        page("sperre", 0, true, watch26, true) {
+            compose.onNodeWithText("Uhr jetzt sperren").assertDoesNotExist()
+            compose.onNodeWithText("PIN festlegen").performScrollTo().performClick()
+            compose.onNodeWithText("PIN").performTextInput("47 11"); compose.onNodeWithText("Speichern").assertIsNotEnabled()
+            compose.onNodeWithText("PIN wiederholen").performTextInput("4712"); compose.onNodeWithText("Speichern").assertIsNotEnabled()
+            compose.onNodeWithText("PIN wiederholen").performTextReplacement("4711"); compose.onNodeWithText("Speichern").performClick(); assertEquals("4711", pin)
+            compose.onNodeWithText("Uhr jetzt sperren").performScrollTo().performClick(); assertTrue(lost)
+            compose.onNodeWithText("Bei jedem Einschalten sperren").performClick(); assertTrue(wake)
+        }
+    }
+    @Test fun sperreAlt() = page("sperre-alt", 0, true, connected.copy(firmware = "2.5.0"), true) { compose.onNodeWithText("Sperre").assertDoesNotExist() }
+    @Test fun `Sperre wartet auf die Uhr`() {
+        assertEquals("lock.cpp rechnet gleich", LOCK_HASH, WatchLock.hash("ab12", "4711"))
+        val store = app.getSharedPreferences("t", 0); val lines = mutableListOf<String>(); var ready = false
+        val lock = WatchLock(store) { line -> ready.also { if (it) lines += line } }
+        fun report(pin: Boolean, lost: Boolean, l: WatchLock = lock) = l.report(org.json.JSONObject("""{"t":"lock","pin":$pin,"lost":$lost}"""))
+        lock.setLost(true); lock.setPin("123"); lock.setPin("12a4"); assertEquals(WatchLock.State(), lock.state.value)
+        lock.setPin("4711"); lock.setLost(true); assertEquals(WatchLock.State(true, true, true), lock.state.value)
+        assertFalse("PIN steht nirgends", store.all.values.any { "4711" in it.toString() })
+        // Nach einem Neustart der App meldet sich die Uhr
+        val again = WatchLock(store) { line -> ready.also { if (it) lines += line } }
+        ready = true; report(false, false, again)
+        assertEquals(1, lines.size); assertTrue(lines[0], Regex("GB\\(\\{\"t\":\"lock\",\"salt\":\"[0-9a-f]{16}\",\"hash\":\"[0-9a-f]{64}\",\"lost\":true}\\)\n").matches(lines[0]))
+        report(true, true, again); assertEquals(WatchLock.State(true, true, false), again.state.value); assertEquals(1, lines.size)
+        // An der Uhr entsperrt
+        report(true, false, again); assertEquals(WatchLock.State(true, false, false), again.state.value)
+        again.removePin(); assertTrue("\"hash\":\"\"" in lines[1]); report(false, false, again); assertEquals(WatchLock.State(), again.state.value)
+    }
+
+    // ---------- Timer, Zifferblätter, Ruhezeit, Sicherung ----------
+    @Test fun timer() = store("timer", true, Look(), watch26) { look ->
+        part("Timer")
+        compose.onNodeWithText("Neuer Timer").performClick(); compose.onNodeWithText("Name, zum Beispiel Pasta").performTextInput("Tee: grün 🍵")
+        compose.onNodeWithText("Min.").performTextReplacement("0"); compose.onNodeWithText("Speichern").assertIsNotEnabled()
+        compose.onNodeWithText("Min.").performTextReplacement("3"); compose.onNodeWithText("Speichern").performClick()
+        assertEquals("540:Pasta\n2700:Wäsche\n180:Tee: grün", look().fields()["timers"])
+        compose.onNodeWithText("Wäsche").performClick(); compose.onNodeWithText("Löschen").performScrollTo().performClick(); assertEquals(2, look().timers.size)
+    }
+    @Test fun timerNeu() = store("timer-neu", false, Look(), watch26) { part("Timer"); compose.onNodeWithText("Neuer Timer").performClick(); compose.waitForIdle(); dialog = true }
+    @Test fun timerGross() = store("timer-gross", true, Look(), watch26, 2f) { part("Timer"); compose.onNodeWithText("Neuer Timer").assertExists() }
+    @Test fun timerAlt() = store("timer-alt", true, Look()) { part("Timer"); compose.onNodeWithText("Uhr aktualisieren").assertExists(); part("Apps"); compose.onNodeWithContentDescription("Würfel hinzufügen").assertExists() }
+    private fun drag(from: Pair<Int, Int>, to: Pair<Int, Int>) = compose.onNodeWithContentDescription("Zifferblatt zum Gestalten").performTouchInput {
+        val f = width / 410f; val a = androidx.compose.ui.geometry.Offset(from.first * f, from.second * f); val b = androidx.compose.ui.geometry.Offset(to.first * f, to.second * f)
+        down(a); repeat(10) { moveTo(a + (b - a) * ((it + 1) / 10f)) }; up()
+    }
+    @Test fun gestalten() = store("gestalten", true, Look(Look.DIGITAL, bg = "d0000001"), watch26, tab = 2) { look ->
+        compose.onNodeWithText("Termine").performScrollTo().performClick(); assertEquals(Look.AGENDA, look().face)
+        compose.onNodeWithText("Digital").performScrollTo().performClick()
+        compose.onNodeWithText("Selbst gestalten").performClick()
+        drag(205 to 170, 215 to 100)                                        // 10 neben der Mitte rastet nicht ein
+        compose.onNodeWithText("+ Wecker").performScrollTo().performClick(); compose.onNodeWithText("Gross").performClick()
+        compose.onNodeWithContentDescription("Farbe #FF7A00").performScrollTo().performClick()
+        drag(205 to 430, 208 to 220)                                        // rastet in der Mitte ein, das breite ausgewählte Element hat Vorrang
+        compose.onAllNodesWithText("Schritte").onLast().performScrollTo().performClick(); compose.onNodeWithText("Schritte entfernen").performClick()
+        compose.onNodeWithText("Speichern").performClick(); compose.onNodeWithText("Mein Zifferblatt").performTextReplacement("Büro"); compose.onAllNodesWithText("Speichern").onLast().performClick()
+        val face = look().faces.single(); assertEquals("Büro", face.name); assertEquals(Look.CUSTOM, look().face)
+        assertEquals(listOf('T', 'D', 'B', 'A'), face.items.map { it.kind })
+        face.items[0].let { assertEquals(215f, it.x.toFloat(), 1.5f); assertEquals(100f, it.y.toFloat(), 1.5f) }
+        assertEquals(FaceLayout.Item('A', 205, 430, 3, "FF7A00"), face.items[3].copy(y = 430)); assertEquals(220f, face.items[3].y.toFloat(), 1.5f)
+        compose.onNodeWithText("Bearbeiten").performClick(); compose.onAllNodesWithText("Datum").onLast().performScrollTo().performClick(); compose.onNodeWithText("Datum entfernen").performClick()
+        compose.onNodeWithText("Abbrechen").performClick(); compose.onNodeWithText("Verwerfen").performClick(); assertEquals(4, look().faces.single().items.size)
+        compose.onAllNodesWithText("Löschen").onFirst().performClick(); compose.onNodeWithText("„Büro“ löschen?").assertExists(); compose.onNodeWithText("Abbrechen").performClick()
+        compose.onNodeWithText("Zifferblatt").performScrollTo()
+    }
+    private val mine = FaceLayout.parse("Büro|R,205,251,3,r;I,205,251,3,F0F0F0;H,205,200,2,h;E,205,340,2,FFFFFF;A,205,385,1,t;D,205,90,2,t;M,120,430,1,FF7A00;B,290,430,1,t")!!
+    @Test fun editor() = store("editor", true, Look(bg = "d0000002").keep(null, mine), watch26, tab = 2) { compose.onNodeWithText("Bearbeiten").performClick(); compose.onNodeWithText("Termin").performScrollTo().performClick(); compose.waitForIdle(); dialog = true }
+    @Test fun editorHell() = store("editor-hell", false, Look().keep(null, FaceLayout.BUILT_IN[1]), watch26, 2f, 2) { compose.onNodeWithText("Bearbeiten").performClick(); compose.waitForIdle(); dialog = true }
+    @Test fun editorFarbe() = store("editor-farbe", true, Look().keep(null, mine), watch26, tab = 2) { look ->
+        compose.onNodeWithText("Bearbeiten").performClick(); compose.onNodeWithText("Eigene Farbe").performScrollTo().performClick(); compose.waitForIdle()
+        compose.onNodeWithContentDescription("Sättigung").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0f) }
+        compose.onNodeWithText("Übernehmen").performClick(); compose.onNodeWithText("Speichern").performClick(); compose.onAllNodesWithText("Speichern").onLast().performClick()
+        assertTrue(look().faces[0].items[0].color, Regex("([0-9A-F]{2})\\1\\1").matches(look().faces[0].items[0].color))
+    }
+    @Test fun ruhezeit() = store("ruhezeit", true, Look(face = Look.AGENDA, alarms = listOf(WakeTime(390, 127))), watch26, tab = 2) { look ->
+        compose.onNodeWithText("Nachts in Ruhe lassen").performScrollTo().performClick(); assertTrue(look().quiet)
+        compose.onNodeWithText("Bis 07:00").performScrollTo().performClick(); compose.onNodeWithText("Ruhezeit endet").assertExists(); compose.onNodeWithText("Speichern").performClick(); assertEquals(420, look().quietTo)
+        compose.onNodeWithText("Von 22:00").performScrollTo()
+    }
+    @Test fun zifferblaetterGross() = store("zifferblaetter-gross", false, Look(face = Look.AGENDA + 2), watch26, 2f, 2) { compose.onNodeWithText("Zifferblatt").performScrollTo() }
+    @Test fun ausschnittEigenes() = page("ausschnitt-eigenes", 2, true, watch26, true, look = Customizer.State(Look(alarms = listOf(WakeTime(420, 31))).keep(null, FaceLayout.BUILT_IN[0])), photo = Pictures(app).bitmap("d0000005"))
+    @Test fun sicherung() {
+        val pictures = Pictures(app); val store = app.getSharedPreferences("t", 0); store.edit().putBoolean("app:x.y", false).putString("steps", """{"20261201":5000}""").putString("address", "AA:BB").putString("lockPending", "geheim").commit()
+        val photo = Bitmap.createBitmap(410, 502, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF224466.toInt()) }
+        val id = pictures.add(photo, android.graphics.RectF(0f, 0f, 410f, 502f))
+        val link = object : Customizer.Link { override val ready = false; override fun send(line: String) = false; override suspend fun picture(id: String, pixels: ByteArray, progress: (Float) -> Unit) {} }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
+        val custom = Customizer(store, scope, pictures, link); custom.report(org.json.JSONObject(Look().fields()))
+        val file = File(app.filesDir, "akku-t.txt"); val log = BatteryLog(file); val m = System.currentTimeMillis() / 60_000 - 100; log.add("$m:70:0")
+        val look = Look(bg = id, quiet = true, lockWake = true, timers = listOf(Countdown(5, "a:b")), notes = listOf(Memo(true, "Käse"))).keep(null, mine)
+        custom.change { look }
+        val text = Backup(store, pictures, custom, log).write()
+        assertFalse("AA:BB" in text || "geheim" in text)
+        // Neues Handy: nichts da, auch keine Uhr
+        pictures.remove(id); store.edit().clear().commit(); file.delete()
+        val log2 = BatteryLog(file); val custom2 = Customizer(store, scope, pictures, link); val backup = Backup(store, pictures, custom2, log2)
+        val c = backup.read(text); assertEquals(look, c.look); assertEquals(setOf(id), c.pictures.keys)
+        var steps = emptyMap<String, Int>(); backup.apply(c) { steps = it }
+        assertEquals(mapOf("20261201" to 5000), steps); assertEquals(1, log2.all.size); assertFalse(store.getBoolean("app:x.y", true)); assertTrue(pictures.own() == listOf(id))
+        assertNull(custom2.state.value.look); custom2.report(org.json.JSONObject(Look().fields())); assertEquals(look, custom2.state.value.look)
+        for (bad in listOf("", "x", "[]", "{}", """{"type":"smartwatch-sicherung","version":2}""")) assertThrows(bad, Problem::class.java) { backup.read(bad) }
+        val odd = backup.read("""{"type":"smartwatch-sicherung","version":1,"pictures":{"../../x":"aaaa","deadbeef":"aaaa","1234abcd":5},"steps":{"x":1,"20261201":"a"},"look":{"bg":"deadbeef","brightness":999,"apps":"x\nai","notes":"0a\n1"}}""")
+        assertTrue(odd.pictures.isEmpty()); assertEquals("", odd.look!!.bg); assertEquals(100, odd.look!!.brightness); assertEquals(listOf("ai", "more", "settings"), odd.look!!.apps); assertEquals(1, odd.look!!.notes.size)
+        var applied = false
+        backupPage = { BackupPage(c, apply = { applied = true }) }
+        page("sicherung", 4, true, watch26, true) { compose.onNodeWithText("Wiederherstellen").performClick(); assertTrue(applied); compose.waitForIdle(); dialog = true }
+        pictures.remove(id)
+    }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun `Neue Werte gehen zur Uhr oder warten auf sie`() {
         val store = app.getSharedPreferences("t", 0)
@@ -403,4 +538,5 @@ class AndroidTest {
         again.report(org.json.JSONObject("""{"t":"config","face":0,"mph":false,"bg":"d0000004"}""")); idle()
         assertEquals("d0000006", link.pictures.last()); assertTrue("\"mph\":true" in link.lines.last()); assertFalse(again.state.value.waiting); assertEquals(0, again.state.value.look!!.face)
     }
+    private companion object { const val LOCK_HASH = "7dca73552a1ed4919a65bff70ab51d0dc0274d38863c5c4b58d10e0454b37c3f" }
 }

@@ -48,7 +48,7 @@ private val Light = lightColorScheme(
 data class AppSwitch(val pkg: String, val name: String, val on: Boolean)
 class WatchPage(
     val watch: WatchState, val steps: List<Step>, val found: List<Found>?, val outbox: List<Outbox.Item>, val gadgetbridge: Boolean,
-    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit
+    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit, val lock: LockPage = LockPage(), val goal: Int = 10000
 )
 class UpdatePage(
     val watch: WatchState, val state: Firmware.State, val releases: Result<List<Firmware.Release>>?,
@@ -61,8 +61,10 @@ class AppPage(
 )
 class SettingsPage(
     val watch: WatchState, val steps: List<Step>, val apps: List<AppSwitch>, val enable: (String, Boolean) -> Unit, val quiet: Boolean,
-    val setQuiet: (Boolean) -> Unit, val speech: () -> Unit, val shareLog: () -> Unit, val forget: () -> Unit, val appInfo: () -> Unit
+    val setQuiet: (Boolean) -> Unit, val speech: () -> Unit, val shareLog: () -> Unit, val forget: () -> Unit, val appInfo: () -> Unit, val backup: BackupPage = BackupPage()
 )
+/** [found]: gelesene Datei, die noch bestätigt werden muss. */
+class BackupPage(val found: Backup.Content? = null, val busy: Boolean = false, val save: () -> Unit = {}, val open: () -> Unit = {}, val apply: () -> Unit = {}, val cancel: () -> Unit = {})
 
 @Composable
 fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: SettingsPage, start: Int = Tab.WATCH) {
@@ -112,7 +114,7 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
         }
         if (p.watch.awake) Small(listOfNotNull(if (p.watch.battery >= 0) "Akku ${p.watch.battery} %" else null,
             p.watch.firmware?.let { if (it.isEmpty()) "Alte Firmware" else "Firmware $it" }).joinToString(", "))
-        else if (p.watch.asleep) Small("Sie schaut alle 5 Minuten nach Nachrichten, Anrufe wecken sie. BOOT-Taste drücken, dann verbindet sie sich.")
+        else if (p.watch.asleep) Small("Sie schaut alle ${p.watch.nap} Minuten nach Nachrichten, Anrufe wecken sie. BOOT-Taste drücken, dann verbindet sie sich.")
         else Small("Die App verbindet sich von selbst, sobald die Uhr in der Nähe und eingeschaltet ist.")
         if (p.watch.awake && p.watch.firmware?.isEmpty() == true) Small("Bitte zuerst die Uhr aktualisieren (Seite Update). Vorher gehen neue Nachrichten und Gemini nicht.", colors.error)
         if (!p.watch.awake && !p.watch.asleep && p.gadgetbridge) Small("Gadgetbridge ist noch installiert. Trenne dort die Uhr oder entferne die App, sonst hält sie die Verbindung fest.", colors.error)
@@ -124,7 +126,9 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
         Small(p.steps.filter { !it.done }.joinToString(", ") { it.title })
         Big("Freigaben öffnen", click = openSettings)
     }
-    Card { Steps(p.watch.steps) }
+    if (p.watch.new && p.watch.trust == Trust.OK) Lock(p.lock, p.watch.awake)
+    StepsCard(p.watch.steps, p.goal)
+    BatteryCard(p.watch.charges)
     Card {
         Title("Nachrichten von der Uhr")
         if (p.outbox.isEmpty()) Small("Was du an der Uhr schreibst, steht hier mit dem aktuellen Stand.")
@@ -192,26 +196,54 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
     Second("Abbrechen", click = p.stopSearch)
 }
 
-@Composable private fun Steps(all: Map<String, Int>, today: LocalDate = LocalDate.now()) {
-    val colors = MaterialTheme.colorScheme
-    val days = (6L downTo 0).map { today.minusDays(it) }
-    val counts = days.map { all[it.format(DateTimeFormatter.BASIC_ISO_DATE)] ?: 0 }
-    val top = maxOf(counts.max(), 1)
-    Title("Schritte")
-    Text("%,d".format(Locale.GERMAN, counts.last()), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-    if (all.isEmpty()) return Small("Kommen von der Uhr, sobald sie verbunden ist.")
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
-        days.forEachIndexed { i, day ->
-            val name = day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.GERMAN)
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "$name: ${counts[i]} Schritte" },
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(if (counts[i] >= 1000) "%.1fk".format(Locale.GERMAN, counts[i] / 1000f) else "${counts[i]}", Modifier.clearAndSetSemantics { },
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                Box(Modifier.fillMaxWidth().height((72f * counts[i] / top).dp.coerceAtLeast(3.dp)).clip(RoundedCornerShape(4.dp))
-                    .background(if (i == 6) colors.primary else colors.surfaceContainerHighest))
-                Text(name, Modifier.clearAndSetSemantics { }, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+/** Sperre: [wake] ist eine Einstellung der Uhr, der Rest läuft über [WatchLock]. */
+class LockPage(val state: WatchLock.State = WatchLock.State(), val wake: Boolean = false, val setPin: (String) -> Unit = {}, val removePin: () -> Unit = {}, val setLost: (Boolean) -> Unit = {}, val setWake: (Boolean) -> Unit = {})
+
+@Composable private fun Lock(p: LockPage, awake: Boolean) = Card {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val s = p.state
+    Title("Sperre")
+    if (!s.pin) {
+        Small("Lege eine PIN fest, dann kannst du die Uhr von hier aus sperren.")
+        Second("PIN festlegen") { asking = true }
+    } else {
+        Toggle("Uhr jetzt sperren", s.lost, p.setLost)
+        Toggle("Bei jedem Einschalten sperren", p.wake, p.setWake)
+        Small("Gesperrt zeigt die Uhr nur Zifferblatt, Licht und ob es Neues gibt. Der Wecker klingelt weiter. Die PIN an der Uhr hebt die Sperre auf.")
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            TextButton({ asking = true }, Modifier.heightIn(min = 48.dp)) { Text("PIN ändern") }
+            TextButton(p.removePin, Modifier.heightIn(min = 48.dp)) { Text("PIN entfernen", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (s.waiting) Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Small(if (awake) "Wird übertragen" else "Gilt, sobald sich die Uhr wieder meldet.") }
+    if (asking) PinDialog({ asking = false }) { asking = false; p.setPin(it) }
+}
+/** Breite von Eingaben in Dialogen. Eine feste Breite, damit das Fenster beim Tippen ruhig bleibt; auf schmalen Handys wird es weniger. */
+internal val DIALOG = 280.dp
+@Composable internal fun InputDialog(title: String, fine: Boolean, close: () -> Unit, save: () -> Unit, content: @Composable () -> Unit) = androidx.compose.ui.window.Dialog(close) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.width(DIALOG + 40.dp).verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(12.dp)) {
+            Title(title)
+            content()
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                TextButton(close, Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") }
+                TextButton(save, Modifier.heightIn(min = 48.dp), fine) { Text("Speichern") }
             }
         }
+    }
+}
+@Composable private fun PinDialog(close: () -> Unit, save: (String) -> Unit) {
+    var first by remember { mutableStateOf("") }
+    var second by remember { mutableStateOf("") }
+    val fine = WatchLock.valid(first) && first == second
+    @Composable fun field(text: String, label: String, last: Boolean, wrong: Boolean, set: (String) -> Unit) = OutlinedTextField(text, { set(it.filter { c -> c in '0'..'9' }.take(WatchLock.LENGTH.last)) }, Modifier.fillMaxWidth(),
+        label = { Text(label) }, singleLine = true, isError = wrong, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+            imeAction = if (last) androidx.compose.ui.text.input.ImeAction.Done else androidx.compose.ui.text.input.ImeAction.Next))
+    InputDialog("PIN für die Uhr", fine, close, { save(first) }) {
+        Small("${WatchLock.LENGTH.first} bis ${WatchLock.LENGTH.last} Ziffern. Vergessen? Dann legst du hier einfach eine neue fest.")
+        field(first, "PIN", false, false) { first = it }
+        field(second, "PIN wiederholen", true, second.length >= first.length && second != first) { second = it }
     }
 }
 
@@ -364,6 +396,7 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
         if (p.apps.isEmpty()) Small("Jede App erscheint hier, sobald sie zum ersten Mal etwas meldet.")
         for (a in p.apps) Toggle(a.name, a.on) { p.enable(a.pkg, it) }
     }
+    Restore(p.backup)
     Card {
         Title("Sprache")
         Small("Mit dem Sprachpaket wandelt das Handy deine Aufnahmen auch ohne Internet in Text um.")
@@ -376,6 +409,23 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
         if (p.watch.address != null) TextButton(p.forget, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Uhr entfernen", color = MaterialTheme.colorScheme.error) }
         Small("App-Version ${BuildConfig.VERSION_NAME}. Wetter: open-meteo.com")
     }
+}
+@Composable private fun Restore(p: BackupPage) = Card {
+    Title("Sicherung")
+    Small("Eine Datei mit Zifferblättern, eigenen Bildern, Apps, Weckern, Timern, Notizen, Antworten, Schritten und Akkuverlauf. Deine Notizen stehen lesbar darin. Nicht dabei sind die PIN, Nachrichten und die Kopplung.")
+    if (p.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    Second("In Datei sichern", !p.busy, p.save)
+    Second("Aus Datei wiederherstellen", !p.busy, p.open)
+    val c = p.found ?: return@Card
+    AlertDialog(p.cancel, { TextButton(p.apply, Modifier.heightIn(min = 48.dp)) { Text("Wiederherstellen") } }, dismissButton = { TextButton(p.cancel, Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") } },
+        title = { Text("Sicherung vom ${c.date}") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Text("Die jetzigen Einstellungen der Uhr werden ersetzt. Schritte und Akkuverlauf kommen dazu.")
+                val look = c.look
+                if (look == null) Small("Einstellungen der Uhr sind keine darin.")
+                else Small("Eigene Zifferblätter: ${look.faces.size}, eigene Bilder: ${c.pictures.size}, Wecker: ${look.alarms.size}, Timer: ${look.timers.size}, Notizen: ${look.notes.size}, Tage mit Schritten: ${c.steps.size}")
+            }
+        })
 }
 @Composable internal fun Toggle(name: String, on: Boolean, change: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -46,6 +46,43 @@ class MainActivity : ComponentActivity() {
             contentResolver.openInputStream(uri)?.use { it.readNBytes(32 * 1024 * 1024) } ?: throw Problem("Die Datei lässt sich nicht lesen.")
         }
     }
+    private var backup by mutableStateOf<Backup.Content?>(null)
+    private var saving by mutableStateOf(false)
+    private val saveBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) backupJob("Gesichert") {
+            // "wt": eine längere alte Datei ganz ersetzen
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(Hub.backup.write().toByteArray()) } ?: throw Problem("Die Datei lässt sich nicht schreiben.")
+        }
+    }
+    private val openBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) backupJob(null) {
+            val data = contentResolver.openInputStream(uri)?.use { it.readNBytes(MAX_BACKUP + 1) } ?: throw Problem("Die Datei lässt sich nicht lesen.")
+            if (data.size > MAX_BACKUP) throw Problem("Die Datei ist zu gross für eine Sicherung.")
+            val content = Hub.backup.read(String(data))
+            withContext(Dispatchers.Main) { backup = content }
+        }
+    }
+    private fun restore() {
+        val content = backup ?: return
+        backup = null
+        lifecycleScope.launch {
+            try {
+                Hub.restore(content)
+                ownPictures = Hub.pictures.own()
+                recreate()                            // zeigt auch die Einstellungen der App neu an
+                Hub.toast("Wiederhergestellt")
+            } catch (e: Exception) { Hub.toast(e.message ?: "Das hat nicht geklappt.") }
+        }
+    }
+    private fun backupJob(done: String?, work: suspend () -> Unit) {
+        saving = true
+        lifecycleScope.launch {
+            try { withContext(Dispatchers.IO) { work() }; done?.let(Hub::toast) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { Log.add("Sicherung: ${e.javaClass.simpleName}"); Hub.toast((e as? Problem)?.message ?: "Das hat nicht geklappt.") }
+            finally { saving = false }
+        }
+    }
     private var photo by mutableStateOf<Bitmap?>(null)
     private var ownPictures by mutableStateOf(emptyList<String>())
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -79,6 +116,7 @@ class MainActivity : ComponentActivity() {
             val outbox by Hub.outbox.items.collectAsState()
             val firmware by Firmware.state.collectAsState()
             val look by Hub.custom.state.collectAsState()
+            val lock by Hub.lock.state.collectAsState()
             val update by AppUpdate.state.collectAsState()
             var releases by remember { mutableStateOf<Result<Firmware.Releases>?>(null) }
             val scope = rememberCoroutineScope()
@@ -93,7 +131,8 @@ class MainActivity : ComponentActivity() {
             var branch by remember { mutableStateOf(Hub.settings.getString("branch", null) ?: Firmware.MAIN) }
             SmartWatchTheme {
                 Main(
-                    WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove, Hub::pairAgain),
+                    WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove, Hub::pairAgain,
+                        LockPage(lock, look.look?.lockWake == true, Hub.lock::setPin, Hub.lock::removePin, Hub.lock::setLost) { on -> Hub.custom.change { it.copy(lockWake = on) } }, look.look?.goal ?: 10000),
                     LookPage(watch, look, ownPictures, { withContext(Dispatchers.IO) { Hub.pictures.bitmap(it) } }, Hub.custom::change,
                         { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, ::removePicture, photo, ::crop, { photo = null }),
                     UpdatePage(watch, firmware, releases?.map { it.watch }, releases?.getOrNull()?.branches.orEmpty(), branch,
@@ -104,7 +143,8 @@ class MainActivity : ComponentActivity() {
                             { AppUpdate.state.value = Firmware.State.Idle })),
                     SettingsPage(watch, steps, apps, { pkg, on -> Hub.messages.enable(pkg, on); loadApps() }, quiet,
                         { quiet = it; Hub.settings.edit().putBoolean("dnd", it).apply() }, { Speech(this).download() }, ::shareLog,
-                        { WatchService.stop(this); Hub.pair(null) }, ::appInfo)
+                        { WatchService.stop(this); Hub.pair(null) }, ::appInfo,
+                        BackupPage(backup, saving, { saveBackup.launch("SmartWatch-Sicherung-${java.time.LocalDate.now()}.json") }, { openBackup.launch(arrayOf("*/*")) }, ::restore) { backup = null })
                 )
             }
         }
@@ -180,5 +220,8 @@ class MainActivity : ComponentActivity() {
     private fun shareLog() = startActivity(Intent.createChooser(
         Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "SmartWatch-App ${BuildConfig.VERSION_NAME}\n" + Log.text()), "Protokoll teilen"))
 
-    private companion object { const val GADGETBRIDGE = "nodomain.freeyourgadget.gadgetbridge" }
+    private companion object {
+        const val MAX_BACKUP = 40 * 1024 * 1024
+        const val GADGETBRIDGE = "nodomain.freeyourgadget.gadgetbridge"
+    }
 }

@@ -68,7 +68,7 @@ static void unlock()
     active = false;
     entered = "";
     setWrong(0);
-    setLost(false);
+    if (lost) { setLost(false); lockReport(); }   // die Handy-App zeigt es an
     removeView();
     if (news && !uiInCall() && !overlay) uiShowMessages();
     news = false;

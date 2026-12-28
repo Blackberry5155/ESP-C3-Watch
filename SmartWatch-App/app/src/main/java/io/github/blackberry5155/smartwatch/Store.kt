@@ -15,7 +15,7 @@ class WatchApp(val id: String, val name: String, val about: String, val color: I
             WatchApp("nav", "Navigation", "Abbiegehinweise und Karte", 0x1E8E4A, R.drawable.ic_app_nav),
             WatchApp("speed", "Tempo", "Tacho mit dem GPS des Handys", 0xC23B3B, R.drawable.ic_app_speed),
             WatchApp("music", "Musik", "Wiedergabe am Handy steuern", 0xD0427F, R.drawable.ic_app_music),
-            WatchApp("timer", "Stoppuhr", "Stoppuhr und Timer", 0xD9822B, R.drawable.ic_app_timer),
+            WatchApp("timer", "Stoppuhr", "Zeit stoppen", 0xD9822B, R.drawable.ic_app_timer),
             WatchApp("alarm", "Wecker", "Bis zu 8 Wecker, vibriert auch aus dem Schlaf", 0xE0512F, R.drawable.ic_app_alarm),
             WatchApp("light", "Licht", "Taschenlampe in Weiss oder Rot", 0xB98A00, R.drawable.ic_app_light),
             WatchApp("calc", "Rechner", "Grundrechenarten mit Klammern", 0x3D6E8F, R.drawable.ic_app_calc),
@@ -26,11 +26,14 @@ class WatchApp(val id: String, val name: String, val about: String, val color: I
             WatchApp("dice", "Würfel", "Ein oder zwei Würfel, dazu Münzwurf", 0x7A4BB0, R.drawable.ic_app_dice),
             WatchApp("snake", "Snake", "Spiel, mit Wischen gesteuert", 0x2E7D32, R.drawable.ic_app_snake),
             WatchApp("2048", "2048", "Zahlen zusammenschieben", 0xC46A1B, R.drawable.ic_app_merge),
+            WatchApp("timers", "Timer", "Mehrere Timer mit Namen", 0x9A5B13, R.drawable.ic_app_timers),
             WatchApp("more", "Mehr", "Koppeln, Akku, Update und Version", 0x0F8B8D, R.drawable.ic_app_more),
             WatchApp("settings", "Optionen", "Einstellungen der Uhr", 0x5A5A62, R.drawable.ic_settings)
         )
         /** Was die Uhr am Anfang zeigt. */
-        val FIRST = listOf("messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "more", "settings")
+        val FIRST = listOf("messages", "ai", "nav", "speed", "music", "timer", "timers", "alarm", "light", "more", "settings")
+        /** Apps, die es erst ab [Look.FIRMWARE] gibt. */
+        val NEW = setOf("timers")
         fun of(id: String) = ALL.firstOrNull { it.id == id }
 
         /** Neue Apps kommen vor „Mehr“ und „Optionen“, solange diese am Schluss stehen. */
