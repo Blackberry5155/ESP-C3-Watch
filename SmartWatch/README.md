@@ -28,10 +28,10 @@ Nach einem Neustart des Handys einmal entsperren. Wetter kommt von open-meteo.co
 - Anruf, Tastatur, Aufnahme und Update lassen sich nicht wegwischen, dort die Tasten benutzen.
 - Oben rechts steht der Akku (auf dem Zifferblatt links im Ring), links davon ein blauer Punkt, solange etwas ungelesen ist.
 
-Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen und Nachrichten schalten es nicht ein, nur ein eingehender Anruf und der Wecker.
+Die Tasten **BOOT** und **PWR** tun dasselbe: kurz drücken schaltet das Display ein und aus, 3 Sekunden halten versetzt die Uhr in den Tiefschlaf. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen und Nachrichten schalten es nicht ein, nur ein eingehender Anruf und der Wecker.
 
 ### Schlaf bei dunklem Display
-- Sobald das Display aus ist, schläft die Uhr und trennt Bluetooth. BOOT weckt sie sofort, das Handy ist nach einigen Sekunden wieder verbunden, am schnellsten bei geöffneter App. Verlauf, Timer und Schritte laufen weiter.
+- Sobald das Display aus ist, schläft die Uhr und trennt Bluetooth. BOOT oder PWR weckt sie sofort, das Handy ist nach einigen Sekunden wieder verbunden, am schnellsten bei geöffneter App. Verlauf, Timer und Schritte laufen weiter.
 - Alle 5 Minuten verbindet sie sich kurz und vibriert, wenn es neue Nachrichten gibt.
 - **Ruhezeit** (Handy-App unter **Anpassen** oder an der Uhr unter **Einstellungen**, ab Firmware 2.6.0): Dann schaut sie nur alle 30 Minuten nach und vibriert nicht für Nachrichten. Wecker, Timer und Anrufe melden sich trotzdem.
 - **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 5 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 15 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
@@ -39,7 +39,7 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 - Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild ankommt, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
 
 ### Tiefschlaf
-- **Einschlafen:** BOOT 3 Sekunden halten und loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
+- **Einschlafen:** BOOT oder PWR 3 Sekunden halten und loslassen, sobald „Tiefschlaf“ erscheint. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu. Wer PWR etwa 10 Sekunden lang hält, schaltet die Uhr ganz aus: Dann kommen weder Nachrichten noch Wecker, bis man sie mit PWR wieder einschaltet.
 - Im Tiefschlaf ist alles aus ausser dem Wecker: keine Anrufe, kein Timer, keine Schritte. Der bisherige Chatverlauf geht verloren, die Kontakte bleiben.
 - Alle 30 Minuten verbindet sich die Uhr für höchstens 1½ Minuten mit dem Handy und vibriert, wenn es neue Mitteilungen gibt. Diese stehen nach dem Aufwecken unter Nachrichten.
 - Die Handy-App hebt dafür die 10 neuesten Mitteilungen auf.
@@ -60,7 +60,7 @@ In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken s
 
 | App | Das kann sie |
 |---|---|
-| Wecker | bis zu 8, einmal oder an Wochentagen, einstellbar an Uhr und Handy. Vibriert auch aus dem Tiefschlaf und bei ausgeschalteter Vibration. BOOT oder **Schlummern** gibt 10 Minuten mehr. Ohne Reaktion versucht er es im Abstand von 10 Minuten, insgesamt dreimal |
+| Wecker | bis zu 8, einmal oder an Wochentagen, einstellbar an Uhr und Handy. Vibriert auch aus dem Tiefschlaf und bei ausgeschalteter Vibration. BOOT, PWR oder **Schlummern** gibt 10 Minuten mehr. Ohne Reaktion versucht er es im Abstand von 10 Minuten, insgesamt dreimal |
 | Timer | bis zu 8 mit eigenem Namen, am Handy unter **Apps → Timer** angelegt. Mehrere laufen gleichzeitig, auch im Schlaf (ab Firmware 2.6.0) |
 | Licht | weisses oder rotes Display mit voller Helligkeit, geht nach 5 Minuten aus |
 | Rechner | Grundrechenarten mit Klammern |
@@ -157,4 +157,4 @@ Ist das Display aus, schläft die ganze Uhr, siehe „Schlaf bei dunklem Display
 - Was geschützt ist und was nicht, steht im Abschnitt [Sicherheit](../README.md#sicherheit).
 
 ## Prüfen über USB
-Schläft die Uhr, fehlt der USB-Anschluss am PC: BOOT drücken. Im seriellen Monitor: `a` prüft das Mikrofon 2 Sekunden lang, `v` vibriert, `b` wirkt wie die BOOT-Taste.
+Schläft die Uhr, fehlt der USB-Anschluss am PC: BOOT oder PWR drücken. Im seriellen Monitor: `a` prüft das Mikrofon 2 Sekunden lang, `v` vibriert, `b` wirkt wie die BOOT-Taste.

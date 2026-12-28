@@ -59,8 +59,8 @@ Danach gehen Updates kabellos über die App.
 ## Bedienen
 | Aktion | So geht es |
 |---|---|
-| Display ein und aus | BOOT-Taste kurz drücken |
-| Tiefschlaf ein und aus | BOOT-Taste 3 Sekunden halten |
+| Display ein und aus | BOOT- oder PWR-Taste kurz drücken |
+| Tiefschlaf ein und aus | BOOT- oder PWR-Taste 3 Sekunden halten, dann loslassen |
 | Apps öffnen | auf dem Zifferblatt zur Seite wischen |
 | Apps wählen und ordnen | in der Handy-App auf der Seite **Apps** |
 | Zurück | nach rechts wischen |

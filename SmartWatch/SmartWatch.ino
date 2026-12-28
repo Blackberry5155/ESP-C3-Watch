@@ -58,6 +58,16 @@ static bool pmuRead(uint8_t reg, uint8_t &value)
     return pmu && i2c_master_transmit_receive(pmu, &reg, 1, &value, 1, 20) == ESP_OK;
 }
 
+// Hält man PWR sehr lange, schaltet der Stromregler hart ab, ab Werk nach etwa 6 s. Mit 10 s, dem Höchstwert, bleibt
+// genug Zeit, die Taste nach den 3 s für den Tiefschlaf loszulassen
+static void pmuKeyTime()
+{
+    uint8_t v;
+    if (!pmuRead(0x27, v) || (v & 0x0C) == 0x0C) return;
+    uint8_t set[2] = { 0x27, (uint8_t)(v | 0x0C) };
+    i2c_master_transmit(pmu, set, 2, 20);
+}
+
 void pmuRailOn(int aldo)
 {
     static const uint8_t VOLTS[] = { 28, 28, 25, 13 };       // 3,3 / 3,3 / 3,0 / 1,8 V laut Schaltplan (0,5 V + n * 0,1 V)
@@ -116,6 +126,7 @@ void setup()
 
     lvgl_port_lock(-1);
     pmuBegin();
+    pmuKeyTime();
     lv_timer_create(batteryTimer, 10000, nullptr);
     vibrateBegin();
     batteryTimer(nullptr);
