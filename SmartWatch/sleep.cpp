@@ -122,10 +122,13 @@ static void checkPhone()
 
 // Kein Aufwachen, sondern ein Neustart. Gehört die Uhr in den Tiefschlaf, dann jetzt: So kommt sie auch dann hinein,
 // wenn beim Abschalten oder bei einer Kontrolle etwas abstürzt
+static bool failed = false;
+bool sleepFailed() { return failed; }
 static void afterRestart(int reason)
 {
     uint32_t was = plan;
     plan = 0;
+    failed = was == WANTED || was == ASLEEP;      // gilt nur, wenn die Uhr jetzt trotzdem normal startet
     if (reason == ESP_RST_POWERON || reason == ESP_RST_USB || (was != WANTED && was != ASLEEP)) return;
     if (was == WANTED) retries = 0;
     else if (++retries > 3) return;               // klappt nicht: lieber eine Uhr, die läuft
@@ -167,16 +170,20 @@ void sleepPlan()
     planQuiet = (uint32_t)settings.quiet << 31 | settings.quietFrom << 16 | settings.quietTo;
     plan = WANTED;
 }
-// Startet neu und schläft gleich danach ein: Dann ist alles sicher aus, egal, was gerade lief
+// Direkt in den Tiefschlaf, ohne Neustart. Bluetooth wird nur getrennt und nicht abgebaut: Der Tiefschlaf schaltet den
+// Funk ohnehin aus. Stürzt dabei etwas ab, schläft die Uhr dank sleepPlan() nach dem Neustart ein
 void sleepNow(void (*screenPower)(bool))
 {
     lvgl_port_lock(-1);                           // wird nicht mehr freigegeben
     sleepPlan();
     screenPower(false);
     stepsSleep();
-    bleGoodbye();                                 // das Handy soll es sofort merken
+    wantVibration = settings.vibration;
     netEnable(false);
+    bleGoodbye();                                 // das Handy soll es sofort merken
     SD_MMC.end();
-    Serial.flush();
-    ESP.restart();
+    startNow = false;
+    retries = 0;
+    nextCheck = time(nullptr) + CHECK_EVERY;
+    sleepUntilCheck();
 }

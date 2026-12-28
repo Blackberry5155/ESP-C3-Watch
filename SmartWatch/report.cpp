@@ -16,6 +16,7 @@ void reportBegin()
     int reason = esp_reset_reason();
     text = String("Start: ") + (reason < (int)(sizeof(NAMES) / sizeof(*NAMES)) ? String(NAMES[reason]) : String(reason));
     if (hung == MARK) text += ", Uhr hing";
+    if (sleepFailed()) text += ", statt Tiefschlaf";
     hung = 0;
     if (esp_core_dump_image_check() != ESP_OK) return;
     esp_core_dump_summary_t *s = (esp_core_dump_summary_t *)calloc(1, sizeof(*s));
