@@ -13,6 +13,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.*
+import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
@@ -22,7 +23,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Locale
+import kotlin.math.roundToInt
 
 fun Context.allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -225,15 +231,68 @@ object Weather {
         return Protocol.line("weather", "temp" to Num(kelvin), "txt" to text(now.getInt("weather_code")))
     }
 
+    /** Je Tag eine Zeile: Mittag dieses Tages, Text, Tiefst- und Höchstwert, Regen in Prozent. */
+    fun forecast(json: String, zone: ZoneId = ZoneId.systemDefault()): String {
+        val d = JSONObject(json).getJSONObject("daily")
+        val days = d.getJSONArray("time")
+        return Protocol.line("forecast", "days" to (0 until days.length()).mapNotNull { i ->
+            fun number(name: String) = d.getJSONArray(name).optDouble(i).takeIf { !it.isNaN() }?.roundToInt()
+            val low = number("temperature_2m_min"); val high = number("temperature_2m_max")
+            if (low == null || high == null) return@mapNotNull null          // so weit reicht die Vorhersage nicht immer
+            val noon = LocalDate.parse(days.getString(i)).atTime(12, 0).atZone(zone).toEpochSecond()
+            "$noon|${text(number("weather_code") ?: -1)}|$low|$high|${number("precipitation_probability_max") ?: ""}"
+        }.joinToString("\n"))
+    }
+
+    /** Die Zeilen für die Uhr; leer ohne Standort oder Internet. */
     @SuppressLint("MissingPermission")
-    suspend fun load(context: Context): String? = withContext(Dispatchers.IO) {
-        if (!context.allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) return@withContext null
+    suspend fun load(context: Context): List<String> = withContext(Dispatchers.IO) {
+        if (!context.allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) return@withContext emptyList()
         val manager = context.getSystemService(LocationManager::class.java)
         val place = runCatching { manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }.maxByOrNull { it.time } }.getOrNull()
-            ?: return@withContext null
-        val url = String.format(Locale.ROOT, "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f&current=temperature_2m,weather_code",
+            ?: return@withContext emptyList()
+        val url = String.format(Locale.ROOT, "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f&current=temperature_2m,weather_code" +
+            "&daily=weather_code,temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=7",
             place.latitude, place.longitude)
-        runCatching { line(Http.text(url)) }.onFailure { Log.add("Wetter: ${it.javaClass.simpleName}") }.getOrNull()
+        runCatching { Http.text(url).let { listOf(line(it), forecast(it)) } }.onFailure { Log.add("Wetter: ${it.javaClass.simpleName}") }.getOrDefault(emptyList())
+    }
+}
+
+/** Die Termine der nächsten 7 Tage aus den Kalendern, die am Handy sichtbar sind. */
+object Agenda {
+    data class Event(val from: Long, val to: Long, val allDay: Boolean, val title: String)       // Millisekunden
+    private const val MOST = 25
+
+    /** null: keine Freigabe. */
+    fun line(events: List<Event>?, zone: ZoneId = ZoneId.systemDefault()): String {
+        if (events == null) return Protocol.line("events", "ok" to false)
+        // Ganztägige Termine stehen im Kalender in Weltzeit
+        fun seconds(e: Event, at: Long) = if (!e.allDay) at / 1000
+            else Instant.ofEpochMilli(at).atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(zone).toEpochSecond()
+        var list = ""
+        for (e in events.sortedBy { seconds(it, it.from) }.take(MOST)) {
+            val title = Protocol.watchName(e.title).replace('|', '/').take(80).trim().ifEmpty { "Ohne Titel" }
+            val next = (if (list.isEmpty()) "" else list + "\n") + "${seconds(e, e.from)}|${seconds(e, e.to)}|${if (e.allDay) 1 else 0}|$title"
+            if (Protocol.quote(next).length > Protocol.MAX_LINE - 100) break
+            list = next
+        }
+        return Protocol.line("events", "ok" to true, "list" to list)
+    }
+
+    suspend fun load(context: Context): String = withContext(Dispatchers.IO) {
+        if (!context.allowed(Manifest.permission.READ_CALENDAR)) return@withContext line(null)
+        val now = System.currentTimeMillis()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().let { ContentUris.appendId(it, now); ContentUris.appendId(it, now + 7 * 24 * 3600_000L); it.build() }
+        val columns = arrayOf(CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.TITLE)
+        val shown = "${CalendarContract.Instances.VISIBLE}=1 AND ifnull(${CalendarContract.Instances.STATUS},0)!=${CalendarContract.Instances.STATUS_CANCELED}" +
+            " AND ifnull(${CalendarContract.Instances.SELF_ATTENDEE_STATUS},0)!=${CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED}"
+        val events = mutableListOf<Event>()
+        runCatching {
+            context.contentResolver.query(uri, columns, shown, null, CalendarContract.Instances.BEGIN)?.use { c ->
+                while (c.moveToNext() && events.size < 100) events += Event(c.getLong(0), c.getLong(1), c.getInt(2) != 0, c.getString(3).orEmpty())
+            }
+        }.onFailure { Log.add("Kalender: ${it.javaClass.simpleName}") }
+        line(events)
     }
 }
 

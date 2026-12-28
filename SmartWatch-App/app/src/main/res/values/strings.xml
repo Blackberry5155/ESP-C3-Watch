@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SmartWatch</string>
-    <string name="screen_control">Für zwei Dinge, die du an der Uhr auslöst: eine neue Nachricht in WhatsApp oder Signal absenden und eine Frage in die Gemini-App eintippen und die Antwort ablesen. Die App liest nur dann den Bildschirm, wenn einer dieser Aufträge läuft.</string>
+    <string name="screen_control">Für drei Dinge, die du an der Uhr auslöst: eine neue Nachricht in WhatsApp oder Signal absenden, eine Frage in die Gemini-App eintippen und die Antwort ablesen, die Kamera auslösen. Die App liest nur dann den Bildschirm, wenn einer dieser Aufträge läuft.</string>
 </resources>

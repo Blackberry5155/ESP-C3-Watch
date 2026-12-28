@@ -2,9 +2,9 @@
 #include <time.h>
 #include <math.h>
 #include <algorithm>
-#include "app.h"
+#include "ui_kit.h"
 
-enum Tile { T_CLOCK, T_MESSAGES, T_AI, T_NAV, T_SPEED, T_MUSIC, T_TIMER, T_MORE, T_SETTINGS, T_APPS, T_COUNT };
+enum Tile { T_CLOCK, T_MESSAGES, T_AI, T_NAV, T_SPEED, T_MUSIC, T_TIMER, T_MORE, T_SETTINGS, T_APPS, T_TOOL, T_COUNT };
 static const int CX = 205, CY = 251;
 
 static lv_obj_t *tiles[T_COUNT], *lblTopBattery, *newDot;
@@ -21,27 +21,29 @@ static lv_point_t headingPts[2];
 static lv_point_t arrowPts[8], headPts[3];
 static lv_obj_t *msgList, *navDist, *navText, *navEta, *musicTrack, *musicArtist;
 static lv_obj_t *swLabel, *cdLabel, *wifiLabel;
-static lv_obj_t *overlay = nullptr;
+lv_obj_t *overlay = nullptr;
 static lv_obj_t *aiList, *aiQuestion, *aiAnswer;
 static void (*setScreen)(bool);
+static int forcedBrightness = -1;
+static bool darkBattery = false;
+static const Tool *tool = nullptr;                 // was gerade in tiles[T_TOOL] steht
 static bool screenOn = true, swRunning = false, cdRunning = false;
 static lv_timer_t *tickTimer;
 static lv_obj_t *otaLabel = nullptr, *otaOverlay = nullptr;
 static uint32_t swStart, swSum = 0, cdEnd, cdSeconds = 300, cdLeft = 300;
 
-static uint32_t accentColor()                     // Farbe der Ringe auch in den Menüs, dort aber immer lesbar
+uint32_t accentColor()                            // Farbe der Ringe auch in den Menüs, dort aber immer lesbar
 {
     uint32_t c = settings.rings;
     int light = ((c >> 16) * 3 + (c >> 8 & 255) * 6 + (c & 255)) / 10;
     return light < 70 ? 0xC8C8CC : c;
 }
 
-static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t bg, uint32_t border, int borderWidth);
 static lv_obj_t *line(lv_obj_t *parent, lv_point_t *pts, int width, uint32_t color);
 
 // ---------- Bausteine ----------
 static void updateClock();
-static void setText(lv_obj_t *l, const char *text)     // nur bei Änderung neu zeichnen
+void setText(lv_obj_t *l, const char *text)            // nur bei Änderung neu zeichnen
 {
     if (l && strcmp(lv_label_get_text(l), text)) lv_label_set_text(l, text);
 }
@@ -62,7 +64,7 @@ static void setLine(lv_obj_t *l, lv_point_t *store, const lv_point_t *abs, int n
     lv_obj_set_pos(l, x, y);
     lv_line_set_points(l, store, n);
 }
-static lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font = &font_de_20, uint32_t color = 0xFFFFFF)
+lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
     lv_label_set_text(l, text);
@@ -70,7 +72,7 @@ static lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
     return l;
 }
-static lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user = nullptr, int w = 170, uint32_t color = 0x2A2A2E)
+lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user, int w, uint32_t color)
 {
     lv_obj_t *b = lv_btn_create(parent);
     lv_obj_set_size(b, w, 60);
@@ -80,7 +82,7 @@ static lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, vo
     lv_obj_center(label(b, text));
     return b;
 }
-static lv_obj_t *page(lv_obj_t *parent, const char *title)     // senkrecht angeordnete Seite
+lv_obj_t *page(lv_obj_t *parent, const char *title)
 {
     lv_obj_set_style_pad_hor(parent, 24, 0);
     lv_obj_set_style_pad_ver(parent, 36, 0);
@@ -90,7 +92,7 @@ static lv_obj_t *page(lv_obj_t *parent, const char *title)     // senkrecht ange
     label(parent, title, &font_de_28, accentColor());
     return parent;
 }
-static lv_obj_t *row(lv_obj_t *parent)
+lv_obj_t *row(lv_obj_t *parent)
 {
     lv_obj_t *r = lv_obj_create(parent);
     lv_obj_remove_style_all(r);
@@ -99,7 +101,7 @@ static lv_obj_t *row(lv_obj_t *parent)
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     return r;
 }
-static lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font = &font_de_20, uint32_t color = 0xFFFFFF)
+lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = label(parent, text, font, color);
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
@@ -109,13 +111,13 @@ static lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *fo
 }
 
 // ---------- Überlagerungen (Nachricht, Antworten, Anruf, WLAN ...) ----------
-static bool overlayLocked = false;                // Wischen schliesst sie nicht (Anruf, Tastatur, Aufnahme, Update)
-static void closeOverlay()
+bool overlayLocked = false;                       // Wischen schliesst sie nicht (Anruf, Tastatur, Aufnahme, Update)
+void closeOverlay()
 {
     overlayLocked = false;
     if (overlay) { lv_obj_del_async(overlay); overlay = nullptr; }
 }
-static lv_obj_t *openOverlay(const char *title)
+lv_obj_t *openOverlay(const char *title)
 {
     closeOverlay();
     overlay = lv_obj_create(lv_layer_top());
@@ -125,7 +127,7 @@ static lv_obj_t *openOverlay(const char *title)
     lv_obj_set_style_radius(overlay, 96, 0);
     return page(overlay, title);
 }
-static void onClose(lv_event_t *) { closeOverlay(); }
+void onClose(lv_event_t *) { closeOverlay(); }
 
 // ---------- Seiten: Zifferblatt, Apps und die einzelnen Apps ----------
 static void onlyCurrent(lv_anim_t * = nullptr)
@@ -137,6 +139,7 @@ static void showPage(int page, int fromX = 0, int fromY = 0)      // fromX/fromY
     if (page == current) return;
     int old = current;
     current = page;
+    if (old == T_TOOL && tool && tool->close) tool->close();
     for (lv_obj_t *t : tiles) { lv_anim_del(t, nullptr); lv_obj_set_pos(t, 0, 0); }
     onlyCurrent();
     lv_obj_clear_flag(tiles[page], LV_OBJ_FLAG_HIDDEN);
@@ -156,6 +159,35 @@ static void showPage(int page, int fromX = 0, int fromY = 0)      // fromX/fromY
     lv_anim_set_ready_cb(&a, onlyCurrent);
     lv_anim_start(&a);
 }
+static void clearPage(lv_obj_t *t)
+{
+    lv_obj_clean(t);
+    lv_obj_remove_style_all(t);
+    lv_obj_set_size(t, 410, 502);
+    lv_obj_set_style_bg_color(t, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+    lv_obj_add_flag(t, LV_OBJ_FLAG_SCROLLABLE);
+}
+static void openTool(const Tool *t)
+{
+    if (current == T_TOOL) return;
+    tool = t;
+    clearPage(tiles[T_TOOL]);
+    tool->open(tiles[T_TOOL]);
+    showPage(T_TOOL);
+}
+static bool toolVisible() { return current == T_TOOL && tool; }
+void uiToolChanged() { if (toolVisible() && tool->changed) tool->changed(); }
+void uiRebuildTool()                              // Stelle in der Liste behalten
+{
+    lv_obj_t *t = tiles[T_TOOL];
+    const lv_coord_t y = lv_obj_get_scroll_y(t);
+    clearPage(t);
+    tool->open(t);
+    lv_obj_update_layout(t);
+    lv_obj_scroll_to_y(t, y, LV_ANIM_OFF);
+}
+void uiOpenApps() { showPage(T_APPS, -410); }
 // Nach unten: Zifferblatt. Vom Zifferblatt zur Seite: Apps. In einer App nach rechts: zurück
 static void onGesture(lv_event_t *)
 {
@@ -164,7 +196,10 @@ static void onGesture(lv_event_t *)
     bool side = dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT;
     int from = dir == LV_DIR_LEFT ? 410 : -410;
     lv_obj_t *pressed = lv_indev_get_obj_act();
+    if (alarmRinging()) return;
+    if (pressed && lv_obj_check_type(pressed, &lv_roller_class)) return;
     if (side && pressed && lv_obj_check_type(pressed, &lv_slider_class)) return;     // Regler schieben ist kein Zurückwischen
+    if (!overlay && toolVisible() && tool->swipe && tool->swipe(dir)) { lv_indev_wait_release(touch); return; }
     if (overlay) {
         if (overlayLocked || (dir != LV_DIR_BOTTOM && dir != LV_DIR_RIGHT)) return;
         closeOverlay();
@@ -194,7 +229,6 @@ void uiAlert(const String &title, const String &text)
 }
 
 // ---------- Tastatur ----------
-typedef void (*TextDone)(const String &);
 static TextDone textDone;
 static const char *KB_LOWER[] = { "q","w","e","r","t","z","u","i","o","p","ü","\n", "a","s","d","f","g","h","j","k","l","ö","ä","\n",
     "ABC","y","x","c","v","b","n","m",LV_SYMBOL_BACKSPACE,"\n", "1#",LV_SYMBOL_CLOSE," ",".",LV_SYMBOL_OK,"" };
@@ -218,7 +252,7 @@ static void onKey(lv_event_t *e)
     else if (!strcmp(key, LV_SYMBOL_OK)) { String t = lv_textarea_get_text(ta); closeOverlay(); textDone(t); }
     else lv_textarea_add_text(ta, key);
 }
-static void askText(const char *title, TextDone done, const char *initial = "")
+void askText(const char *title, TextDone done, const char *initial)
 {
     textDone = done;
     lv_obj_t *o = openOverlay(title);
@@ -482,6 +516,8 @@ void uiGoalReached()
 // ---------- Anrufe ----------
 static lv_obj_t *callOverlay = nullptr;
 static bool ringing = false, screenWanted = false;
+void uiWantScreen() { screenWanted = true; }
+bool uiInCall() { return ringing || (overlay && overlay == callOverlay); }
 static void onCall(lv_event_t *e)
 {
     vibrate(VIB_STOP);
@@ -610,7 +646,7 @@ void uiMusicChanged()
     lv_label_set_text(musicTrack, state.track.length() ? state.track.c_str() : "Titel erscheint beim nächsten Titelwechsel");
     lv_label_set_text(musicArtist, state.artist.c_str());
 }
-void uiWeatherChanged() { setText(lblWeather, state.weather.c_str()); }
+void uiWeatherChanged() { setText(lblWeather, state.weather.c_str()); uiToolChanged(); }
 static void onMusic(lv_event_t *e)
 {
     const char *n = (const char *)lv_event_get_user_data(e);
@@ -925,7 +961,7 @@ static lv_point_t polar(float turn, int radius)
     float a = turn * 2 * PI;
     return { (lv_coord_t)(CX + radius * sinf(a)), (lv_coord_t)(CY - radius * cosf(a)) };
 }
-static lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t bg, uint32_t border, int borderWidth)
+lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t bg, uint32_t border, int borderWidth)
 {
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
@@ -1180,11 +1216,14 @@ static void updateSpeed()
 // ---------- Einstellungen ----------
 static void applyPower()
 {
-    setBrightness(settings.saver ? min(settings.brightness, 30) : settings.brightness);
+    setBrightness(forcedBrightness >= 0 ? forcedBrightness : settings.saver ? min(settings.brightness, 30) : settings.brightness);
     netEnable(settings.wifi && !settings.saver);
     setCpuFrequencyMhz(settings.saver ? 80 : 240);
 }
+void uiForceBrightness(int percent) { forcedBrightness = percent; if (screenOn) applyPower(); }
+void uiDarkBattery(bool dark) { darkBattery = dark; }
 static void buildSettings();
+static void buildApps();
 // Display aus: alles abschalten oder verlangsamen; schlafen legt sich die Uhr in nap.cpp
 static void sleepMode(bool sleep)
 {
@@ -1202,6 +1241,12 @@ static void sleepMode(bool sleep)
         applyPower();
     }
 }
+static void warnUnsaved()
+{
+    static bool warned = false;
+    if (!warned) uiAlert("Nicht gespeichert", "Keine SD-Karte gefunden. Die Einstellungen gelten nur bis zum Neustart.");
+    warned = true;
+}
 static void settingsChanged(bool rebuild, bool report)
 {
     if (screenOn) applyPower();                   // sonst beim Einschalten, siehe sleepMode()
@@ -1211,10 +1256,17 @@ static void settingsChanged(bool rebuild, bool report)
     for (int i = 0; i < T_COUNT; i++)
         if (titles[i]) lv_obj_set_style_text_color(titles[i], lv_color_hex(accentColor()), 0);
     uiMessagesChanged();
+    buildApps();
+    lv_async_call([](void *) { uiToolChanged(); }, nullptr);                // nicht während des eigenen Ereignisses löschen
     if (report) settingsReport();
     if (rebuild) lv_async_call([](void *) { buildSettings(); }, nullptr);   // nicht während des eigenen Ereignisses löschen
-    static bool warned = false;
-    if (!saved && !warned) { warned = true; uiAlert("Nicht gespeichert", "Keine SD-Karte gefunden. Die Einstellungen gelten nur bis zum Neustart."); }
+    if (!saved) warnUnsaved();
+}
+void uiOwnSettingChanged()
+{
+    if (!settingsSave()) warnUnsaved();
+    settingsReport();
+    lv_async_call([](void *) { uiToolChanged(); }, nullptr);
 }
 void uiSettingsChanged()
 {
@@ -1326,76 +1378,136 @@ static void buildSettings()
 }
 
 // ---------- Apps und obere Leiste ----------
-static void onApp(lv_event_t *e) { showPage((int)(intptr_t)lv_event_get_user_data(e)); }
+struct App { const char *id; int page; const char *name, *icon; uint32_t color; };       // ohne icon: drawIcon()
+static const App APPS[] = {
+    { "messages", T_MESSAGES, "Nachrichten", LV_SYMBOL_ENVELOPE, 0x1F6FEB }, { "ai", T_AI, "Gemini", nullptr, 0x6A4BD8 },
+    { "nav", T_NAV, "Navigation", LV_SYMBOL_GPS, 0x1E8E4A },                 { "speed", T_SPEED, "Tempo", nullptr, 0xC23B3B },
+    { "music", T_MUSIC, "Musik", LV_SYMBOL_AUDIO, 0xD0427F },                { "timer", T_TIMER, "Stoppuhr", nullptr, 0xD9822B },
+    { "more", T_MORE, "Mehr", LV_SYMBOL_LIST, 0x0F8B8D },                    { "settings", T_SETTINGS, "Optionen", LV_SYMBOL_SETTINGS, 0x5A5A62 },
+    { "alarm", T_TOOL, "Wecker", LV_SYMBOL_BELL, 0xE0512F },                 { "light", T_TOOL, "Licht", nullptr, 0xB98A00 },
+    { "calc", T_TOOL, "Rechner", "÷", 0x3D6E8F },                            { "notes", T_TOOL, "Notizen", LV_SYMBOL_EDIT, 0xA8761E },
+    { "weather", T_TOOL, "Wetter", nullptr, 0x2C8FD6 },                      { "calendar", T_TOOL, "Kalender", "31", 0xB5394E },
+    { "camera", T_TOOL, "Kamera", nullptr, 0x4B5563 },                       { "dice", T_TOOL, "Würfel", nullptr, 0x7A4BB0 },
+    { "snake", T_TOOL, "Snake", nullptr, 0x2E7D32 },                         { "2048", T_TOOL, "2048", "2k", 0xC46A1B },
+};
+static const Tool *findTool(const char *id)
+{
+    if (!strcmp(id, ALARM_TOOL.id)) return &ALARM_TOOL;
+    if (!strcmp(id, SNAKE_TOOL.id)) return &SNAKE_TOOL;
+    if (!strcmp(id, MERGE_TOOL.id)) return &MERGE_TOOL;
+    for (int i = 0; i < TOOL_COUNT; i++) if (!strcmp(id, TOOLS[i].id)) return &TOOLS[i];
+    return nullptr;
+}
+static void onApp(lv_event_t *e)
+{
+    const App *a = (const App *)lv_event_get_user_data(e);
+    if (a->page != T_TOOL) showPage(a->page);
+    else if (const Tool *t = findTool(a->id)) openTool(t);
+}
 static void drawIcon(lv_event_t *e)               // Symbole, die es in der Schrift nicht gibt
 {
-    int app = (int)(intptr_t)lv_event_get_user_data(e);
+    const String app = ((const App *)lv_event_get_user_data(e))->id;
     lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
     lv_area_t a;
     lv_obj_get_coords(lv_event_get_target(e), &a);
-    const lv_coord_t x = (a.x1 + a.x2) / 2, y = (a.y1 + a.y2) / 2;
-    if (app == T_AI) {                            // Stern mit vier Spitzen
-        lv_draw_rect_dsc_t d;
-        lv_draw_rect_dsc_init(&d);
-        d.bg_color = lv_color_white();
-        const lv_point_t tall[4] = { { x, (lv_coord_t)(y - 24) }, { (lv_coord_t)(x + 7), y }, { x, (lv_coord_t)(y + 24) }, { (lv_coord_t)(x - 7), y } };
-        const lv_point_t wide[4] = { { (lv_coord_t)(x - 24), y }, { x, (lv_coord_t)(y - 7) }, { (lv_coord_t)(x + 24), y }, { x, (lv_coord_t)(y + 7) } };
-        lv_draw_polygon(ctx, &d, tall, 4);
-        lv_draw_polygon(ctx, &d, wide, 4);
-        return;
-    }
-    lv_draw_arc_dsc_t arc;
-    lv_draw_arc_dsc_init(&arc);
-    arc.color = lv_color_white();
-    arc.width = 4;
+    const int x = (a.x1 + a.x2) / 2, y = (a.y1 + a.y2) / 2;
+    auto point = [&](int dx, int dy) { return lv_point_t{ (lv_coord_t)(x + dx), (lv_coord_t)(y + dy) }; };
     lv_draw_line_dsc_t l;
     lv_draw_line_dsc_init(&l);
     l.color = lv_color_white();
     l.width = 4;
     l.round_start = l.round_end = 1;
-    const lv_point_t c = { x, y };
-    if (app == T_SPEED) {                         // Tacho
-        lv_draw_arc(ctx, &arc, &c, 22, 135, 45);
-        const lv_point_t tip = { (lv_coord_t)(x + 10), (lv_coord_t)(y - 10) };
-        lv_draw_line(ctx, &l, &c, &tip);
-    } else {                                      // Stoppuhr
-        lv_draw_arc(ctx, &arc, &c, 20, 0, 360);
-        const lv_point_t tip = { x, (lv_coord_t)(y - 11) }, side = { (lv_coord_t)(x + 7), y };
-        const lv_point_t k1 = { (lv_coord_t)(x - 5), (lv_coord_t)(y - 26) }, k2 = { (lv_coord_t)(x + 5), (lv_coord_t)(y - 26) };
-        lv_draw_line(ctx, &l, &c, &tip);
-        lv_draw_line(ctx, &l, &c, &side);
-        lv_draw_line(ctx, &l, &k1, &k2);
+    auto stroke = [&](int x1, int y1, int x2, int y2) { const lv_point_t p = point(x1, y1), q = point(x2, y2); lv_draw_line(ctx, &l, &p, &q); };
+    auto ring = [&](int dx, int dy, int radius, int from, int to) {
+        lv_draw_arc_dsc_t d;
+        lv_draw_arc_dsc_init(&d);
+        d.color = lv_color_white();
+        d.width = 4;
+        const lv_point_t c = point(dx, dy);
+        lv_draw_arc(ctx, &d, &c, radius, from, to);
+    };
+    lv_draw_rect_dsc_t solid;
+    lv_draw_rect_dsc_init(&solid);
+    solid.bg_color = lv_color_white();
+    auto block = [&](int x1, int y1, int x2, int y2, int radius) {
+        const lv_area_t r = { (lv_coord_t)(x + x1), (lv_coord_t)(y + y1), (lv_coord_t)(x + x2), (lv_coord_t)(y + y2) };
+        solid.radius = radius;
+        lv_draw_rect(ctx, &solid, &r);
+    };
+    if (app == "ai") {                            // Stern mit vier Spitzen
+        const lv_point_t tall[4] = { point(0, -24), point(7, 0), point(0, 24), point(-7, 0) };
+        const lv_point_t wide[4] = { point(-24, 0), point(0, -7), point(24, 0), point(0, 7) };
+        lv_draw_polygon(ctx, &solid, tall, 4);
+        lv_draw_polygon(ctx, &solid, wide, 4);
+    } else if (app == "speed") {
+        ring(0, 0, 22, 135, 45);
+        stroke(0, 0, 10, -10);
+    } else if (app == "timer") {
+        ring(0, 0, 20, 0, 360);
+        stroke(0, 0, 0, -11);
+        stroke(0, 0, 7, 0);
+        stroke(-5, -26, 5, -26);
+    } else if (app == "light") {                  // Taschenlampe mit Strahlen
+        block(-12, -4, 12, 5, 3);
+        block(-7, 8, 7, 26, 3);
+        stroke(0, -12, 0, -22);
+        stroke(-12, -12, -18, -20);
+        stroke(12, -12, 18, -20);
+    } else if (app == "weather") {                // Sonne
+        block(-9, -9, 9, 9, LV_RADIUS_CIRCLE);
+        for (int i = 0; i < 8; i++) {
+            float w = i * PI / 4;
+            stroke(lroundf(16 * cosf(w)), lroundf(16 * sinf(w)), lroundf(23 * cosf(w)), lroundf(23 * sinf(w)));
+        }
+    } else if (app == "camera") {
+        block(-24, -13, 24, 18, 7);
+        block(-9, -19, 9, -8, 4);
+        solid.bg_color = lv_color_hex(0x4B5563);
+        block(-10, -8, 10, 12, LV_RADIUS_CIRCLE);
+        solid.bg_color = lv_color_white();
+        block(-5, -3, 5, 7, LV_RADIUS_CIRCLE);
+    } else if (app == "dice") {
+        block(-20, -20, 20, 20, 8);
+        solid.bg_color = lv_color_hex(0x7A4BB0);
+        for (int i = 0; i < 5; i++) {
+            const int dx = i == 4 ? 0 : i % 2 ? 10 : -10, dy = i == 4 ? 0 : i < 2 ? -10 : 10;
+            block(dx - 4, dy - 4, dx + 4, dy + 4, LV_RADIUS_CIRCLE);
+        }
+    } else {                                      // Schlange
+        l.width = 8;
+        stroke(-18, 14, 4, 14);
+        stroke(4, 14, 4, -2);
+        stroke(4, -2, -12, -2);
+        stroke(-12, -2, -12, -16);
+        stroke(-12, -16, 8, -16);
+        block(14, -20, 22, -12, LV_RADIUS_CIRCLE);
     }
 }
-static void buildApps(lv_obj_t *t)
+static void buildApps()                           // Auswahl und Reihenfolge stellt man in der Handy-App ein
 {
-    struct App { int page; const char *name, *icon; uint32_t color; };
-    static const App APPS[] = {
-        { T_MESSAGES, "Nachrichten", LV_SYMBOL_ENVELOPE, 0x1F6FEB }, { T_AI, "Gemini", nullptr, 0x6A4BD8 },
-        { T_NAV, "Navigation", LV_SYMBOL_GPS, 0x1E8E4A },            { T_SPEED, "Tempo", nullptr, 0xC23B3B },
-        { T_MUSIC, "Musik", LV_SYMBOL_AUDIO, 0xD0427F },             { T_TIMER, "Stoppuhr", nullptr, 0xD9822B },
-        { T_MORE, "Mehr", LV_SYMBOL_LIST, 0x0F8B8D },                { T_SETTINGS, "Optionen", LV_SYMBOL_SETTINGS, 0x5A5A62 },
-    };
-    lv_obj_set_style_pad_top(t, 54, 0);
-    lv_obj_set_style_pad_hor(t, 16, 0);
-    lv_obj_set_flex_flow(t, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    for (const App &a : APPS) {
+    static std::vector<String> shown;
+    if (shown == settings.apps) return;
+    shown = settings.apps;
+    lv_obj_t *t = tiles[T_APPS];
+    lv_obj_clean(t);
+    for (const String &id : shown) for (const App &a : APPS) {
+        if (id != a.id) continue;
         lv_obj_t *cell = lv_obj_create(t);
         lv_obj_remove_style_all(cell);
         lv_obj_set_size(cell, 126, 134);
         lv_obj_clear_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_event_cb(cell, onApp, LV_EVENT_CLICKED, (void *)(intptr_t)a.page);
+        lv_obj_add_event_cb(cell, onApp, LV_EVENT_CLICKED, (void *)&a);
         lv_obj_t *icon = box(cell, 84, 84, LV_RADIUS_CIRCLE, a.color, 0, 0);
         lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 0);
         if (a.icon) lv_obj_center(label(icon, a.icon, &font_de_28));
-        else lv_obj_add_event_cb(icon, drawIcon, LV_EVENT_DRAW_MAIN_END, (void *)(intptr_t)a.page);
+        else lv_obj_add_event_cb(icon, drawIcon, LV_EVENT_DRAW_MAIN_END, (void *)&a);
         lv_obj_align(label(cell, a.name), LV_ALIGN_TOP_MID, 0, 90);
     }
+    lv_obj_scroll_to_y(t, 0, LV_ANIM_OFF);
 }
 static void updateTopBar()                        // aus tick(): Akku und blauer Punkt, überall ausser auf dem Zifferblatt
 {
-    bool show = overlay || current != T_CLOCK, unread = false;
+    bool show = overlay || alarmRinging() || current != T_CLOCK, unread = false;
     for (const Chat &c : state.chats) unread = unread || c.unread;
     for (const Message &m : state.messages) unread = unread || m.unread;
     auto visible = [](lv_obj_t *o, bool on) {
@@ -1403,6 +1515,11 @@ static void updateTopBar()                        // aus tick(): Akku und blauer
         if (on) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     };
     setText(lblTopBattery, ((state.charging ? LV_SYMBOL_CHARGE " " : "") + String(max(state.battery, 0)) + "%").c_str());
+    const lv_color_t color = darkBattery && !overlay && !alarmRinging() ? lv_color_black() : lv_color_white();
+    if (lv_obj_get_style_text_color(lblTopBattery, 0).full != color.full) {
+        lv_obj_set_style_text_color(lblTopBattery, color, 0);
+        lv_obj_set_style_bg_opa(lblTopBattery, color.full ? LV_OPA_70 : LV_OPA_TRANSP, 0);
+    }
     visible(lblTopBattery, show && state.battery >= 0);
     visible(newDot, show && unread);
     lv_obj_align_to(newDot, lblTopBattery, LV_ALIGN_OUT_LEFT_MID, -8, 0);
@@ -1422,10 +1539,11 @@ static void pollBoot(void *)                      // alle 20 ms, unabhängig von
 void uiBootButton() { bootPressed = true; }
 uint32_t uiQuietFor()
 {
-    if (screenOn || bootPressed || bootLong || screenWanted || ringing || otaOverlay || aiPhase() != AI_IDLE) return 0;
-    if (!cdRunning) return UINT32_MAX;
-    int32_t rest = cdEnd - millis();
-    return rest > 0 ? rest : 0;
+    if (screenOn || bootPressed || bootLong || screenWanted || ringing || alarmRinging() || otaOverlay || aiPhase() != AI_IDLE) return 0;
+    uint32_t quiet = UINT32_MAX;
+    if (cdRunning) { int32_t rest = cdEnd - millis(); quiet = rest > 0 ? rest : 0; }
+    if (time_t due = alarmNext()) { time_t rest = due - time(nullptr); quiet = min(quiet, rest > 0 ? (uint32_t)rest * 1000 : 0u); }
+    return quiet;
 }
 
 static void tick(lv_timer_t *)
@@ -1454,12 +1572,17 @@ static void tick(lv_timer_t *)
         uiWake();                                           // zeigen, solange es klingelt
         if (millis() - phoneAt > 10000) uiCall("end", "");  // Handy weg: das Ende kommt nicht mehr
     }
+    if (toggle && alarmRinging()) { alarmSnooze(); toggle = false; }
+    alarmTick();
+    if (alarmRinging()) uiWake();
     if (screenWanted && !screenOn) toggle = true;
     screenWanted = false;
     if (sleepAt) { toggle = false; uiWake(); }
+    if (announce && alarmRinging()) alarmSnooze();
     if (announce) { sleepAt = millis() | 1; toggle = !screenOn; uiWake(); }
     if (screenOn && (toggle || lv_disp_get_inactive_time(nullptr) > (uint32_t)timeout * 1000)) {
         if (aiPhase() == AI_RECORDING) aiCancel();                    // nicht im Dunkeln weiter aufnehmen
+        if (toolVisible() && tool->dark) tool->dark();
         screenOn = false;
         setScreen(false);
         sleepMode(true);
@@ -1483,6 +1606,7 @@ static void tick(lv_timer_t *)
         setText(wifiLabel, netStatus().c_str());
         if (current == T_NAV) uiMapChanged();
     }
+    if (screenOn && toolVisible() && tool->tick) tool->tick();
     uint32_t ms = swSum + (swRunning ? millis() - swStart : 0);
     char buf[16];
     snprintf(buf, sizeof(buf), "%02u:%02u.%u", (unsigned)(ms / 60000), (unsigned)(ms / 1000 % 60), (unsigned)(ms / 100 % 10));
@@ -1516,16 +1640,15 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     for (lv_obj_t *&t : tiles) {
         t = lv_obj_create(scr);
-        lv_obj_remove_style_all(t);
-        lv_obj_set_size(t, 410, 502);
-        lv_obj_set_style_bg_color(t, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+        clearPage(t);
     }
     onlyCurrent();
     for (lv_obj_t *o : { scr, lv_layer_top() }) lv_obj_add_event_cb(o, onGesture, LV_EVENT_GESTURE, nullptr);
     if (lv_indev_t *touch = lv_indev_get_next(nullptr)) touch->driver->feedback_cb = onTouch;
     lblTopBattery = label(lv_layer_sys(), "");                // über allen Seiten; Ecke ist rund
     lv_obj_align(lblTopBattery, LV_ALIGN_TOP_RIGHT, -58, 10);
+    lv_obj_set_style_bg_color(lblTopBattery, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(lblTopBattery, LV_OPA_70, 0);       // die App-Liste läuft darunter durch
     newDot = box(lv_layer_sys(), 14, 14, 7, 0x2F9BFF, 0, 0);
 
     buildClock(tiles[T_CLOCK]);
@@ -1644,11 +1767,17 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_obj_set_flex_align(settingsList, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(settingsList, 10, 0);
     buildSettings();
-    buildApps(tiles[T_APPS]);
+    p = tiles[T_APPS];
+    lv_obj_set_style_pad_top(p, 54, 0);
+    lv_obj_set_style_pad_bottom(p, 40, 0);
+    lv_obj_set_style_pad_hor(p, 16, 0);
+    lv_obj_set_flex_flow(p, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(p, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    buildApps();
 
     // Seitentitel merken (Farbwechsel)
     for (int i = 0; i < T_COUNT; i++)
-        if (i != T_CLOCK && i != T_NAV && i != T_APPS) titles[i] = lv_obj_get_child(tiles[i], 0);
+        if (i != T_CLOCK && i != T_NAV && i != T_APPS && i != T_TOOL) titles[i] = lv_obj_get_child(tiles[i], 0);
 
     uiMessagesChanged();
     uiNavChanged();

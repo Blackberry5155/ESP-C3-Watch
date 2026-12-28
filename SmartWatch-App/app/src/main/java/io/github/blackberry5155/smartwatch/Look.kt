@@ -5,6 +5,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 
+/** Ein Wecker. [minutes] seit Mitternacht, [days]: Bit 0 = Montag bis Bit 6 = Sonntag, 0 = nur einmal. */
+data class WakeTime(val minutes: Int, val days: Int = 0, val on: Boolean = true)
+data class Memo(val done: Boolean, val text: String)
+
 /** Alles, was sich an der Uhr einstellen lässt. Namen und Grenzen wie in settings.cpp der Firmware. */
 data class Look(
     val face: Int = SPORT, val hands: Int = 0x3BD12F, val rings: Int = 0x3BD12F, val text: Int = 0x22E6E0, val bg: String = "", val dim: Int = 30,
@@ -12,19 +16,33 @@ data class Look(
     val messages: Boolean = true, val date: Boolean = true,
     val brightness: Int = 80, val timeout: Int = 30, val goal: Int = 10000, val hour24: Boolean = true, val mph: Boolean = false,
     val saver: Boolean = false, val wifi: Boolean = true, val popup: Boolean = true, val vibration: Boolean = true,
-    val replies: List<String> = listOf("Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später")
+    val replies: List<String> = listOf("Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später"),
+    val apps: List<String> = WatchApp.FIRST, val alarms: List<WakeTime> = emptyList(), val notes: List<Memo> = emptyList()
 ) {
     fun fields(): Map<String, Any> = mapOf(
         "face" to face, "hands" to hex(hands), "rings" to hex(rings), "text" to hex(text), "bg" to bg, "dim" to dim,
         "seconds" to seconds, "digital" to digital, "steps" to steps, "weather" to weather, "battery" to battery, "messages" to messages, "date" to date,
         "brightness" to brightness, "timeout" to timeout, "goal" to goal, "hour24" to hour24, "mph" to mph,
-        "saver" to saver, "wifi" to wifi, "popup" to popup, "vibration" to vibration, "replies" to replies.joinToString("\n")
+        "saver" to saver, "wifi" to wifi, "popup" to popup, "vibration" to vibration, "replies" to replies.joinToString("\n"),
+        "apps" to apps.joinToString("\n"), "alarms" to alarms.joinToString("\n") { "${it.minutes}:${it.days}:${if (it.on) 1 else 0}" }, "notes" to joined(notes)
     )
 
     companion object {
         const val SPORT = 0; const val DIGITAL = 1; const val SIMPLE = 2
         const val MAX_REPLIES = 8
         const val MAX_REPLY = 80
+        const val MAX_ALARMS = 8
+        const val MAX_NOTES = 20
+        private const val MAX_NOTE = 159                     // Bytes, wie in settings.cpp
+        private fun joined(notes: List<Memo>) = notes.joinToString("\n") { (if (it.done) "1" else "0") + it.text }
+        /** So, wie die Uhr eine Notiz speichern und anzeigen kann. */
+        fun noteText(text: String): String {
+            var s = Protocol.watchName(text)
+            while (s.toByteArray().size > MAX_NOTE) s = s.dropLast(1)
+            return s.trim()
+        }
+        /** Alle Notizen gehen in einer Zeile zur Uhr. */
+        fun fits(notes: List<Memo>) = notes.size <= MAX_NOTES && Protocol.quote(joined(notes)).length <= Protocol.MAX_LINE - 100
         private fun hex(c: Int) = "%06X".format(c and 0xFFFFFF)
 
         fun from(j: JSONObject): Look {
@@ -36,7 +54,13 @@ data class Look(
                 j.optBoolean("weather", true), j.optBoolean("battery", true), j.optBoolean("messages", true), j.optBoolean("date", true),
                 j.optInt("brightness", d.brightness), j.optInt("timeout", d.timeout), j.optInt("goal", d.goal), j.optBoolean("hour24", true), j.optBoolean("mph"),
                 j.optBoolean("saver"), j.optBoolean("wifi", true), j.optBoolean("popup", true), j.optBoolean("vibration", true),
-                if (j.has("replies")) j.getString("replies").split('\n').filter(String::isNotEmpty) else d.replies
+                if (j.has("replies")) j.getString("replies").split('\n').filter(String::isNotEmpty) else d.replies,
+                if (j.has("apps")) j.getString("apps").split('\n').filter(String::isNotEmpty) else d.apps,
+                j.optString("alarms").split('\n').mapNotNull { line ->
+                    val p = line.split(':').mapNotNull(String::toIntOrNull)
+                    if (p.size == 3 && p[0] in 0 until 24 * 60 && p[1] in 0..127) WakeTime(p[0], p[1], p[2] != 0) else null
+                },
+                j.optString("notes").split('\n').filter { it.length > 1 }.map { Memo(it[0] == '1', it.drop(1)) }
             )
         }
     }
@@ -89,6 +113,15 @@ class Customizer(private val store: SharedPreferences, private val scope: Corout
         save(); show(error = null)
     }
 
+    /** So viele Werte, wie in eine Zeile passen, mindestens einer. */
+    private fun part(all: JSONObject): List<Pair<String, Any>> {
+        val part = mutableListOf<Pair<String, Any>>()
+        for (k in all.keys()) {
+            part += k to all.get(k)
+            if (part.size > 1 && Protocol.line("config", *part.toTypedArray()).length > Protocol.MAX_LINE) part.removeAt(part.lastIndex)
+        }
+        return part
+    }
     private fun flush() {
         if (job?.isActive == true) return        // die laufende Runde nimmt Neues mit
         job = scope.launch {
@@ -113,8 +146,9 @@ class Customizer(private val store: SharedPreferences, private val scope: Corout
                     }
                     if (pending.optString("bg") != bg) continue           // inzwischen ein anderes gewählt
                 }
-                if (!link.send(Protocol.line("config", *now.keys().asSequence().map { it to now.get(it) }.toList().toTypedArray()))) break
-                for (k in now.keys()) {
+                val part = part(now)
+                if (!link.send(Protocol.line("config", *part.toTypedArray()))) break
+                for ((k, _) in part) {
                     reported?.put(k, now.get(k))
                     if (pending.opt(k) == now.get(k)) pending.remove(k)
                 }

@@ -13,6 +13,11 @@ object ScreenText {
     private val SEND = Regex("^(nachricht |prompt |message |anfrage )?(senden|absenden|send|submit)( message| prompt)?$", RegexOption.IGNORE_CASE)
     fun isSend(i: Item) = !i.editable && (SEND.matches(i.description.trim()) || i.id.endsWith(":id/send") || i.id.endsWith(":id/send_button"))
 
+    private val SHUTTER = Regex("(foto|bild) (aufnehmen|machen)|auslöser|aufnahme|take (a )?(photo|picture)|shutter|(video)?aufnahme starten|start (video|recording)", RegexOption.IGNORE_CASE)
+    /** Der Auslöser einer Kamera-App; je nach Hersteller verrät ihn der Name oder die Beschreibung. */
+    fun shutter(items: List<Item>): Item? = items.firstOrNull { it.id.substringAfterLast('/').lowercase() in setOf("shutter_button", "shutter") }
+        ?: items.firstOrNull { SHUTTER.matches(it.description.trim()) }
+
     private val STOP = Regex("(antwort|generierung).*(stopp|anhalten|beenden)|^stopp?( response| generating)?$|^stop\\b", RegexOption.IGNORE_CASE)
     fun isBusy(items: List<Item>) = items.any { !it.editable && STOP.containsMatchIn(it.description.trim()) }
 

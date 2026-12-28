@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.delay
@@ -32,11 +33,16 @@ class WakeActivity : Activity() {
     }
 }
 
-/** Bedient WhatsApp, Signal und die Gemini-App, aber nur während eines Auftrags von der Uhr. */
+/** Bedient WhatsApp, Signal, die Gemini-App und die Kamera, aber nur während eines Auftrags von der Uhr. */
 class ScreenControl : AccessibilityService() {
     private val busy = Mutex()
 
-    override fun onServiceConnected() { current = this; Log.add("Bedienungshilfe: ein") }
+    override fun onServiceConnected() {
+        // Welche Kamera-App ein Handy hat, steht erst hier fest
+        runCatching { serviceInfo = serviceInfo.apply { packageNames = (packageNames.orEmpty().toSet() + cameras()).toTypedArray() } }
+        current = this
+        Log.add("Bedienungshilfe: ein")
+    }
     override fun onUnbind(intent: Intent?): Boolean { current = null; return super.onUnbind(intent) }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
@@ -146,6 +152,31 @@ class ScreenControl : AccessibilityService() {
         } finally { goBack(before) }
     }
 
+    // ---------- Kamera ----------
+    private fun cameras() = packageManager.queryIntentActivities(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), 0).map { it.activityInfo.packageName }.toSet()
+
+    /** Drückt den Auslöser der offenen Kamera. Geht auch auf dem Sperrbildschirm. Liefert den Text für die Uhr. */
+    suspend fun shoot(): String {
+        if (!busy.tryLock()) return BUSY
+        try {
+            val apps = cameras()
+            if (!Phone.screenOn(this) || rootInActiveWindow?.packageName?.toString() !in apps) return "Öffne zuerst die Kamera."
+            val button = wait(3000) { nodes(apps).let { all -> ScreenText.shutter(all.map(Node::item))?.let { s -> all.first { it.item === s } } } }
+            if (button == null) { describe("Kamera: kein Auslöser", nodes(apps)); return "Auslöser nicht gefunden" }
+            return if (click(button.info)) "Ausgelöst" else "Der Auslöser reagiert nicht."
+        } finally { busy.unlock() }
+    }
+    suspend fun openCamera(): String {
+        if (!busy.tryLock()) return BUSY
+        try {
+            val open = wakeUp()
+            val action = if (open) MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA else MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE
+            if (runCatching { startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure) return "Die Kamera lässt sich nicht öffnen."
+            val apps = cameras()
+            return if (wait(7000) { (rootInActiveWindow?.packageName?.toString() in apps).takeIf { it } } != null) "Kamera ist offen" else "Die Kamera ist nicht aufgegangen."
+        } finally { busy.unlock() }
+    }
+
     // ---------- Gemini ----------
     class Answer(val ok: Boolean, val text: String)
 
@@ -206,6 +237,7 @@ class ScreenControl : AccessibilityService() {
     companion object {
         var current: ScreenControl? = null; private set
         const val LOCKED = "gesperrt"
+        private const val BUSY = "Das Handy ist gerade beschäftigt."
         const val GEMINI = "com.google.android.apps.bard"
         // Je nach Version gehört das Fenster der Gemini-App oder der Google-App
         private val GEMINI_WINDOWS = setOf(GEMINI, "com.google.android.googlequicksearchbox")

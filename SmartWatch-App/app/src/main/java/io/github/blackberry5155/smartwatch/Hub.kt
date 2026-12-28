@@ -159,6 +159,11 @@ object Hub : BleLink.Events {
             "steps" -> saveSteps(j.getInt("d").toString(), j.getInt("n"))
             "voice" -> assistant.voice(j.getLong("id"), j.getString("k") == "ask", j.optBoolean("new"), j.getInt("n"))
             "ask" -> assistant.ask(j.getLong("id"), j.getString("msg"), j.optBoolean("new"))
+            "camera" -> {
+                val control = ScreenControl.current
+                val result = if (control == null) "Schalte in der Handy-App die Bedienungshilfe ein." else if (action == "OPEN") control.openCamera() else control.shoot()
+                ble.send(Protocol.line("camera", "msg" to result))
+            }
             "cancel" -> assistant.cancel(j.getLong("id"))
         }
     }
@@ -196,7 +201,8 @@ object Hub : BleLink.Events {
         timer?.cancel()
         timer = scope.launch {
             while (true) {
-                Weather.load(context)?.let(ble::send)
+                ble.send(Agenda.load(context))
+                Weather.load(context).forEach(ble::send)
                 delay(60 * 60_000)
                 refreshContacts()
                 ble.send("setTime(${System.currentTimeMillis() / 1000})\n")
@@ -212,6 +218,9 @@ object Hub : BleLink.Events {
         loadContacts()
         if (normal && contacts.revision != before) hello()
     }
+
+    /** Gerade erteilte Freigaben gleich benutzen. */
+    suspend fun permitted() { refreshContacts(); if (normal) ble.send(Agenda.load(context)) }
 
     fun find(on: Boolean) {
         ble.send(Protocol.line("find", "n" to on))

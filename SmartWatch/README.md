@@ -28,7 +28,7 @@ Nach einem Neustart des Handys einmal entsperren. Wetter kommt von open-meteo.co
 - Anruf, Tastatur, Aufnahme und Update lassen sich nicht wegwischen, dort die Tasten benutzen.
 - Oben rechts steht der Akku (auf dem Zifferblatt links im Ring), links davon ein blauer Punkt, solange etwas ungelesen ist.
 
-Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen und Nachrichten schalten es nicht ein, nur ein eingehender Anruf.
+Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten Zeit geht es auch von selbst aus. Antippen und Nachrichten schalten es nicht ein, nur ein eingehender Anruf und der Wecker.
 
 ### Schlaf bei dunklem Display
 - Sobald das Display aus ist, schläft die Uhr und trennt Bluetooth. BOOT weckt sie sofort, das Handy ist nach einigen Sekunden wieder verbunden, am schnellsten bei geöffneter App. Verlauf, Timer und Schritte laufen weiter.
@@ -39,7 +39,7 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 
 ### Tiefschlaf
 - **Einschlafen:** BOOT 3 Sekunden halten und loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
-- Im Tiefschlaf ist alles aus: keine Anrufe, kein Timer, keine Schritte. Der bisherige Chatverlauf geht verloren, die Kontakte bleiben.
+- Im Tiefschlaf ist alles aus ausser dem Wecker: keine Anrufe, kein Timer, keine Schritte. Der bisherige Chatverlauf geht verloren, die Kontakte bleiben.
 - Alle 30 Minuten verbindet sich die Uhr für höchstens 1½ Minuten mit dem Handy und vibriert, wenn es neue Mitteilungen gibt. Diese stehen nach dem Aufwecken unter Nachrichten.
 - Die Handy-App hebt dafür die 10 neuesten Mitteilungen auf.
 
@@ -50,6 +50,26 @@ Bei Nachrichten, Anrufen, Timer, Navigationsanweisungen, Tagesziel und Handysuch
 Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
 
 **Tempo:** kommt vom GPS des Handys (Freigabe „Genauer Standort“).
+
+## Apps
+In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken schon in der Uhr; die Seite bestimmt, welche sie zeigt. Neue Apps kommen mit einem Update der Uhr.
+- **Hinzufügen und entfernen:** **Holen** und **Entfernen**, die Uhr ändert ihre Liste sofort. **Mehr** und **Optionen** bleiben immer.
+- **Anordnen:** am Griff rechts ziehen.
+- Schläft die Uhr, übernimmt sie alles bei der nächsten Verbindung.
+
+| App | Das kann sie |
+|---|---|
+| Wecker | bis zu 8, einmal oder an Wochentagen, einstellbar an Uhr und Handy. Vibriert auch aus dem Tiefschlaf und bei ausgeschalteter Vibration. BOOT oder **Schlummern** gibt 10 Minuten mehr. Ohne Reaktion versucht er es im Abstand von 10 Minuten, insgesamt dreimal |
+| Licht | weisses oder rotes Display mit voller Helligkeit, geht nach 5 Minuten aus |
+| Rechner | Grundrechenarten mit Klammern |
+| Notizen | bis zu 20 zum Abhaken, am Handy oder an der Uhr geschrieben |
+| Wetter | 7 Tage mit Tiefst- und Höchstwert und Regen |
+| Kalender | Termine der nächsten 7 Tage aus den sichtbaren Kalendern des Handys (Freigabe **Kalender**), stündlich neu |
+| Kamera | drückt den Auslöser der offenen Kamera-App, auch nach 3 Sekunden (braucht die Bedienungshilfe) |
+| Würfel | ein oder zwei Würfel und Münzwurf |
+| Snake, 2048 | mit Wischen gesteuert, **Beenden** führt zurück |
+
+Der Wecker braucht die Uhrzeit vom Handy: Nach leerem Akku muss sich die Uhr zuerst einmal verbinden.
 
 ## Anpassen
 In der Handy-App auf der Seite **Anpassen** (ab Firmware 2.3.0). Die Vorschau zeigt sofort, wie es aussieht. Schläft die Uhr, übernimmt sie die Änderungen bei der nächsten Verbindung.

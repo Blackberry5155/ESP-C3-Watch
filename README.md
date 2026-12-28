@@ -11,7 +11,8 @@ Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, da
 - **Anrufe:** Vibration und Anzeige, auch wenn die Uhr schläft
 - **Gemini:** Frage sprechen oder tippen, die Antwort steht auf der Uhr. Läuft über die Gemini-App am Handy, ohne API-Schlüssel
 - **Navigation:** Abbiegehinweise aus Google Maps und eine Karte von OpenStreetMap
-- **Alltag:** Schritte, Tempo, Musik, Wetter, Stoppuhr, Timer und Handysuche
+- **Alltag:** Schritte, Tempo, Musik, Wecker, Taschenlampe, Stoppuhr, Timer und Handysuche
+- **App-Store:** in der Handy-App wählen, welche Apps die Uhr zeigt und in welcher Reihenfolge. Dazu gibt es Rechner, Notizen, Wetter, Kalender, Kamera-Auslöser, Würfel, Snake und 2048
 - **Anpassen:** Zifferblatt, eigenes Hintergrundbild, Farben, Anzeigen und Schnellantworten in der App wählen
 - **Updates:** Uhr und App holen neue Versionen von GitHub, die Uhr nimmt auch eine eigene `.bin`-Datei
 - **Schlaf:** Bei dunklem Display schläft die Uhr und schaut alle 5 Minuten nach Nachrichten
@@ -58,6 +59,7 @@ Danach gehen Updates kabellos über die App.
 | Display ein und aus | BOOT-Taste kurz drücken |
 | Tiefschlaf ein und aus | BOOT-Taste 3 Sekunden halten |
 | Apps öffnen | auf dem Zifferblatt zur Seite wischen |
+| Apps wählen und ordnen | in der Handy-App auf der Seite **Apps** |
 | Zurück | nach rechts wischen |
 | Zum Zifferblatt | nach unten wischen |
 
@@ -77,11 +79,11 @@ Geschützt ist:
 
 Das solltest du wissen:
 - **Uhr verloren oder gestohlen:** Sie hat keine Bildschirmsperre. Wer sie hat, sieht Nachrichten und auch Codes aus Mitteilungen, solange dein Handy in der Nähe ist. Tippe dann in der App auf **Uhr entfernen**.
-- **Speicher:** Das WLAN-Passwort liegt unverschlüsselt in der Uhr, die Kontakte unverschlüsselt auf der SD-Karte.
+- **Speicher:** Das WLAN-Passwort liegt unverschlüsselt in der Uhr, Kontakte und Notizen unverschlüsselt auf der SD-Karte.
 - **Dateiseite:** Sie nutzt HTTP. Wer im selben Netz ist, kann Dateien mitlesen. Nimm den Hotspot der Uhr oder ein Netz, dem du vertraust.
 - **Firmware:** Die Uhr prüft keine Signatur. Installiere eigene `.bin`-Dateien nur, wenn du weisst, woher sie kommen.
 - **Koppeln:** Fragt Android dabei nicht nach dem Code, brich ab. Dann ist es vielleicht nicht deine Uhr.
-- **Andere Dienste:** Das Wetter kommt von open-meteo.com (Standort auf etwa einen Kilometer gerundet), die Karte von OpenStreetMap. Beide sehen, welche Gegend abgefragt wird.
+- **Andere Dienste:** Das Wetter kommt von open-meteo.com (Standort auf etwa einen Kilometer gerundet), die Karte von OpenStreetMap. Beide sehen, welche Gegend abgefragt wird. Termine gehen nur per Bluetooth an die Uhr.
 - **Stören:** Ein Gerät in der Nähe kann die Verbindung stören oder die Uhr aufwecken, aber keine Daten lesen.
 
 Eine Lücke gefunden? Bitte nicht als öffentliches Issue melden, sondern unter **Security → Report a vulnerability**, falls angeboten.

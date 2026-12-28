@@ -121,14 +121,14 @@ private val COLORS = listOf(0xFFFFFF, 0x22E6E0, 0x2F9BFF, 0x7A5CFF, 0xE05CFF, 0x
         }
     }
 }
-@Composable private fun Choice(name: String, on: Boolean, click: () -> Unit) {
+@Composable internal fun Choice(name: String, on: Boolean, click: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) colors.secondaryContainer else colors.surfaceContainer)
         .selectable(on, role = Role.RadioButton, onClick = click), Alignment.Center) {
         Text(name, color = if (on) colors.onSecondaryContainer else colors.onSurface, style = MaterialTheme.typography.labelLarge)
     }
 }
-@Composable private fun Status(p: LookPage) {
+@Composable internal fun Status(p: LookPage) {
     val s = p.state
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(6.dp)) {
         when {

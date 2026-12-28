@@ -12,7 +12,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.4.1";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.5.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
@@ -32,6 +32,8 @@ struct State {
     uint8_t navIcon[NAV_ICON * NAV_ICON / 8]; bool hasNavIcon = false;   // Pfeil aus Google Maps, 1 Bit pro Punkt
     String artist, track; bool playing = false;
     String weather;
+    String forecast, events;                  // Zeilen für die Apps Wetter und Kalender, siehe tools.cpp
+    bool eventsAllowed = true;                // das Handy darf den Kalender lesen
     int battery = -1; bool charging = false;
     String lastType; uint32_t lastAt = 0;    // Diagnose: letzte Daten vom Handy
     float speed = 0, altitude = 0;             // vom Handy-GPS, km/h und m
@@ -45,6 +47,13 @@ extern State state;
 
 // Einstellungen (settings.cpp)
 enum Face { FACE_SPORT, FACE_DIGITAL, FACE_SIMPLE, FACE_COUNT };
+// Wecker (alarm.cpp). days: Bit 0 = Montag bis Bit 6 = Sonntag, 0 = einmal
+struct Alarm { int minutes; int days; bool on; };
+struct Note { bool done; String text; };
+static const size_t MAX_ALARMS = 8, MAX_NOTES = 20;
+// Kennungen der Apps, gleich in der Handy-App (Store.kt). "more" und "settings" bleiben immer: Dort koppelt man die Uhr
+static const char *const APP_IDS[] = { "messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "calc", "notes", "weather",
+                                       "calendar", "camera", "dice", "snake", "2048", "more", "settings" };
 struct Settings {
     int brightness = 80, timeout = 30, goal = 10000;      // Prozent, Sekunden, Schritte am Tag
     bool hour24 = true, mph = false, saver = false, wifi = true, popup = true, vibration = true;
@@ -54,6 +63,9 @@ struct Settings {
     bool seconds = true, digital = true, steps = true, weather = true, battery = true, messages = true, date = true;
     String bg;                                            // Hintergrundbild (background.cpp), leer = keines
     std::vector<String> replies = { "Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später" };
+    std::vector<String> apps = { "messages", "ai", "nav", "speed", "music", "timer", "alarm", "light", "more", "settings" };   // in dieser Reihenfolge
+    std::vector<Alarm> alarms;
+    std::vector<Note> notes;
 };
 static const int PRESET_COUNT = 4;
 static const uint32_t PRESETS[PRESET_COUNT] = { 0x3BD12F, 0xFF7A00, 0x2F9BFF, 0xFF3040 };
@@ -170,8 +182,13 @@ void sleepPlan();                             // der nächste Neustart führt in
 void sleepShowMissed();                       // im Schlaf gefundene Mitteilungen anzeigen
 extern volatile bool sleepWanted;             // von ui.cpp gesetzt, von loop() ausgeführt
 
+// Wecker (alarm.cpp)
+time_t alarmNext();                           // wann der nächste klingelt, auch nach dem Schlummern; 0 = keiner
+void alarmSince(time_t t);                    // nach dem Tiefschlaf: auch klingeln, was seit t fällig war
+
 // Vibration (vibrate.cpp)
-enum Vibration { VIB_STOP, VIB_SHORT, VIB_MESSAGE, VIB_ALARM, VIB_CALL, VIB_BATTERY };
+enum Vibration { VIB_STOP, VIB_SHORT, VIB_MESSAGE, VIB_ALARM, VIB_CALL, VIB_BATTERY, VIB_WAKE };
+void vibrateEnd(Vibration v);                 // nur beenden, wenn gerade dieses Muster läuft
 void vibrateBegin();
 bool vibrate(Vibration v);                    // kehrt sofort zurück; false = vibriert nicht
 bool vibrating();
@@ -222,6 +239,9 @@ void uiShowClock();
 void uiNavChanged();
 void uiMusicChanged();
 void uiWeatherChanged();
+void uiToolChanged();                         // neue Daten für die offene App
+void uiCameraDone(const String &text);
+void uiOwnSettingChanged();                   // Wecker oder Notizen an der Uhr geändert: speichern und dem Handy melden
 void uiSettingsChanged();                     // die Handy-App hat etwas umgestellt
 void uiUpdateOffer(const String &version);
 void uiCall(const String &cmd, const String &who);

@@ -1,4 +1,5 @@
 // Tiefschlaf: alles aus. Nur BOOT (3 s halten) startet die Uhr wieder; alle 30 Minuten fragt sie kurz das Handy ab.
+// Ist ein Wecker fällig, startet sie von selbst.
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
@@ -17,7 +18,7 @@ RTC_DATA_ATTR static uint16_t used = 0;
 RTC_DATA_ATTR static char stash[6000];            // Mitteilungen: Uhrzeit, Länge, Zeile vom Handy
 // Übersteht auch einen Neustart oder Absturz; nach dem Einschalten steht Zufälliges darin, darum die Kennzahlen
 enum : uint32_t { WANTED = 0x5C81AF01, ASLEEP = 0x5C81AF02 };
-RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration;
+RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration, planAlarm;       // planAlarm: Zeit des nächsten Weckers, 0 = keiner
 struct Head { uint32_t at; uint16_t length; } __attribute__((packed));
 
 static void keep(const std::string &line)
@@ -67,9 +68,15 @@ static void powerDown(uint64_t us)
 }
 static void sleepUntilCheck()
 {
-    int left = constrain((long)(nextCheck - time(nullptr)), 1L, (long)CHECK_EVERY);
+    long left = constrain((long)(nextCheck - time(nullptr)), 1L, (long)CHECK_EVERY);
+    if (planAlarm) {
+        long ring = max((long)(planAlarm - time(nullptr)), 1L);
+        if (ring < left + 120) left = ring;       // so kurz vor dem Wecker das Handy nicht mehr fragen
+    }
     powerDown(left * 1000000ULL);
 }
+
+static bool alarmDue() { return planAlarm && time(nullptr) >= (time_t)planAlarm - 2; }
 
 static bool bootHeld()                            // 3 s am Stück gedrückt?
 {
@@ -135,6 +142,7 @@ void sleepResume()
     rtc_gpio_deinit(BOOT);
     pinMode(BOOT, INPUT_PULLUP);
     if (startNow) { startNow = false; plan = 0; return; }   // während der Kontrolle geweckt: jetzt normal starten
+    if (alarmDue()) { alarmSince(planAlarm - 1); plan = 0; return; }        // normal starten, klingeln tut alarm.cpp
     settings.vibration = wantVibration;
     vibrateBegin();
     if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
@@ -152,6 +160,7 @@ void sleepResume()
 void sleepPlan()
 {
     planVibration = settings.vibration;
+    planAlarm = alarmNext();
     plan = WANTED;
 }
 // Startet neu und schläft gleich danach ein: Dann ist alles sicher aus, egal, was gerade lief

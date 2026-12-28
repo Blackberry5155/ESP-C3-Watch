@@ -18,24 +18,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFF5ED18A), onPrimary = Color(0xFF00391B), secondaryContainer = Color(0xFF1E3B2A), onSecondaryContainer = Color(0xFFBFF0D0),
+    primary = Color(0xFF5ED18A), onPrimary = Color(0xFF00391B), primaryContainer = Color(0xFF1E3B2A), onPrimaryContainer = Color(0xFFBFF0D0), secondary = Color(0xFF9FD3B2), secondaryContainer = Color(0xFF1E3B2A), onSecondaryContainer = Color(0xFFBFF0D0),
     background = Color(0xFF0E1012), surface = Color(0xFF0E1012), onBackground = Color(0xFFE6E8EA), onSurface = Color(0xFFE6E8EA),
     surfaceContainer = Color(0xFF181B1E), surfaceContainerHigh = Color(0xFF22262A), surfaceContainerHighest = Color(0xFF2C3136),
     onSurfaceVariant = Color(0xFFA9B0B6), outline = Color(0xFF6B737A), outlineVariant = Color(0xFF2C3136), error = Color(0xFFFF9A8C), onError = Color(0xFF4A0D06)
 )
 private val Light = lightColorScheme(
-    primary = Color(0xFF14713A), onPrimary = Color.White, secondaryContainer = Color(0xFFCDEBD7), onSecondaryContainer = Color(0xFF0B3D20),
+    primary = Color(0xFF14713A), onPrimary = Color.White, primaryContainer = Color(0xFFCDEBD7), onPrimaryContainer = Color(0xFF0B3D20), secondary = Color(0xFF2F6B47), secondaryContainer = Color(0xFFCDEBD7), onSecondaryContainer = Color(0xFF0B3D20),
     background = Color(0xFFF4F6F5), surface = Color(0xFFF4F6F5), onBackground = Color(0xFF16191B), onSurface = Color(0xFF16191B),
     surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFEAEEEC), surfaceContainerHighest = Color(0xFFDDE3E0),
     onSurfaceVariant = Color(0xFF4D565C), outline = Color(0xFF7A848A), outlineVariant = Color(0xFFD5DBD8), error = Color(0xFFB3261E), onError = Color.White
@@ -63,25 +65,32 @@ class SettingsPage(
 )
 
 @Composable
-fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: SettingsPage, start: Int = 0) {
+fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: SettingsPage, start: Int = Tab.WATCH) {
     var tab by rememberSaveable { mutableIntStateOf(start) }
     Scaffold(
         bottomBar = {
+            // Fünf Namen nebeneinander: Bei grosser Schrift wachsen sie nur wenig mit
+            val small = with(LocalDensity.current) { 11.dp.toSp() * fontScale.coerceIn(0.9f, 1.05f) }
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                listOf("Uhr" to R.drawable.ic_watch, "Anpassen" to R.drawable.ic_brush, "Update" to R.drawable.ic_download, "Einstellungen" to R.drawable.ic_settings).forEachIndexed { i, (name, icon) ->
-                    NavigationBarItem(tab == i, { tab = i }, { Icon(painterResource(icon), null) }, label = { Text(name) })
+                listOf("Uhr" to R.drawable.ic_watch, "Apps" to R.drawable.ic_apps, "Anpassen" to R.drawable.ic_brush, "Update" to R.drawable.ic_download, "Einstellungen" to R.drawable.ic_settings).forEachIndexed { i, (name, icon) ->
+                    NavigationBarItem(tab == i, { tab = i }, { Icon(painterResource(icon), null) }, label = { Text(name, maxLines = 1, softWrap = false, fontSize = small, letterSpacing = 0.sp) })
                 }
             }
         }
     ) { space ->
         key(tab) {
-            if (tab == 1) Customize(look, space) { tab = 2 }              // die Vorschau bleibt beim Scrollen stehen
-            else Column(Modifier.padding(space).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when (tab) { 0 -> Watch(watch) { tab = 3 }; 2 -> Update(update); else -> Settings(settings) }
+            when (tab) {
+                Tab.APPS -> Store(look, space) { tab = Tab.UPDATE }
+                Tab.LOOK -> Customize(look, space) { tab = Tab.UPDATE }      // die Vorschau bleibt beim Scrollen stehen
+                else -> Column(Modifier.padding(space).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (tab) { Tab.WATCH -> Watch(watch) { tab = Tab.SETTINGS }; Tab.UPDATE -> Update(update); else -> Settings(settings) }
+                }
             }
         }
     }
 }
+/** Reihenfolge der Leiste unten. */
+internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 2; const val UPDATE = 3; const val SETTINGS = 4 }
 
 @Composable internal fun Card(content: @Composable ColumnScope.() -> Unit) =
     Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer) {

@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
         asked = true
         WatchService.start(this)
         refresh()
-        Hub.scope.launch { Hub.refreshContacts() }
+        Hub.scope.launch { Hub.permitted() }
     }
     private val file = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) Firmware.install(fileName(uri)) {
@@ -129,9 +129,10 @@ class MainActivity : ComponentActivity() {
             Step("Bluetooth", "Verbindet das Handy mit der Uhr und weckt sie bei Anrufen.", all(*bluetooth), act = ask(*bluetooth)),
             Step("Hinweis im Hintergrund", "Zeigt, ob die Uhr verbunden ist.", all(Manifest.permission.POST_NOTIFICATIONS), act = ask(Manifest.permission.POST_NOTIFICATIONS)),
             Step("Zugriff auf Mitteilungen", "Bringt Nachrichten, Navigation und Musik auf die Uhr.", listeners.contains(packageName), true, open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)),
-            Step("Bedienungshilfe", "Damit sendet die App neue Nachrichten in WhatsApp und Signal und fragt die Gemini-App. Sie liest den Bildschirm nur, während ein Auftrag von der Uhr läuft.",
+            Step("Bedienungshilfe", "Damit sendet die App neue Nachrichten in WhatsApp und Signal, fragt die Gemini-App und löst die Kamera aus. Sie liest den Bildschirm nur, während ein Auftrag von der Uhr läuft.",
                 ScreenControl.current != null, true, open(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
             Step("Kontakte", "Zeigt auf der Uhr alle Leute mit WhatsApp oder Signal.", all(Manifest.permission.READ_CONTACTS), act = ask(Manifest.permission.READ_CONTACTS)),
+            Step("Kalender", "Zeigt auf der Uhr die Termine der nächsten 7 Tage.", all(Manifest.permission.READ_CALENDAR), act = ask(Manifest.permission.READ_CALENDAR)),
             Step("Telefon", "Zeigt Anrufe und nimmt sie von der Uhr aus an.", all(*phone), act = ask(*phone)),
             Step("Mikrofon", "Nötig, damit das Handy die Aufnahme der Uhr in Text umwandeln darf.", all(Manifest.permission.RECORD_AUDIO), act = ask(Manifest.permission.RECORD_AUDIO)),
             Step("Genauer Standort", "Für Karte, Tacho und Wetter.", allowed(Manifest.permission.ACCESS_FINE_LOCATION), act = ask(*place)),

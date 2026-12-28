@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.blackberry5155.smartwatch"
         minSdk = 33
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.0"
+        versionCode = 10
+        versionName = "1.7.0"
     }
     // Der Schlüssel liegt nicht im Repository. Ohne ihn entsteht eine APK mit dem Test-Schlüssel des jeweiligen Computers.
     val key = System.getenv("SMARTWATCH_KEYSTORE")

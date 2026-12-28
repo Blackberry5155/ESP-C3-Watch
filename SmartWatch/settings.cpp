@@ -31,9 +31,10 @@ bool sdMount()
     return mounted;
 }
 
-static void setReplies(const String &all)         // getrennt durch Zeilenende (Handy) oder Tabulator (Datei)
+// Listen: getrennt durch Zeilenende (Handy) oder Tabulator (Datei)
+static std::vector<String> split(const String &all, size_t most)
 {
-    settings.replies.clear();
+    std::vector<String> parts;
     String one;
     for (unsigned i = 0; i <= all.length(); i++) {
         char c = i < all.length() ? all[i] : '\n';
@@ -44,9 +45,36 @@ static void setReplies(const String &all)         // getrennt durch Zeilenende (
             while (end && ((uint8_t)one[end] & 0xC0) == 0x80) end--;
             one = one.substring(0, end);
         }
-        if (one.length() && settings.replies.size() < MAX_REPLIES) settings.replies.push_back(one);
+        if (one.length() && parts.size() < most) parts.push_back(one);
         one = "";
     }
+    return parts;
+}
+static void setApps(const String &all)
+{
+    settings.apps.clear();
+    auto add = [](const String &id) {
+        for (const String &a : settings.apps) if (a == id) return;
+        for (const char *known : APP_IDS) if (id == known) { settings.apps.push_back(id); return; }
+    };
+    for (const String &id : split(all, 100)) add(id);
+    add("more");
+    add("settings");
+}
+static void setAlarms(const String &all)          // "Minuten seit Mitternacht:Tage:ein"
+{
+    settings.alarms.clear();
+    for (const String &one : split(all, MAX_ALARMS)) {
+        int minutes, days, on;
+        if (sscanf(one.c_str(), "%d:%d:%d", &minutes, &days, &on) == 3 && minutes >= 0 && minutes < 24 * 60 && days >= 0 && days < 128)
+            settings.alarms.push_back({ minutes, days, on != 0 });
+    }
+}
+static void setNotes(const String &all)           // "0Text" oder "1Text", 1 = erledigt
+{
+    settings.notes.clear();
+    for (const String &one : split(all, MAX_NOTES))
+        if (one.length() > 1 && (one[0] == '0' || one[0] == '1')) settings.notes.push_back({ one[0] == '1', one.substring(1) });
 }
 bool settingsSet(const String &k, const String &v)
 {
@@ -64,7 +92,10 @@ bool settingsSet(const String &k, const String &v)
         settings.bg = v;
         return true;
     }
-    if (k == "replies") { setReplies(v); return true; }
+    if (k == "replies") { settings.replies = split(v, MAX_REPLIES); return true; }
+    if (k == "apps") { setApps(v); return true; }
+    if (k == "alarms") { setAlarms(v); return true; }
+    if (k == "notes") { setNotes(v); return true; }
     if (k == "accent") {                          // Datei von einer Version vor 2.3.0
         settings.hands = settings.rings = PRESETS[constrain((int)v.toInt(), 0, PRESET_COUNT - 1)];
         return true;
@@ -72,11 +103,23 @@ bool settingsSet(const String &k, const String &v)
     return false;
 }
 static String colorText(uint32_t c) { char b[8]; snprintf(b, sizeof(b), "%06X", (unsigned)c); return b; }
-static String joined(char between)
+static String joined(const std::vector<String> &parts, char between)
 {
     String all;
-    for (const String &r : settings.replies) { if (all.length()) all += between; all += r; }
+    for (const String &p : parts) { if (all.length()) all += between; all += p; }
     return all;
+}
+static std::vector<String> alarmLines()
+{
+    std::vector<String> l;
+    for (const Alarm &a : settings.alarms) l.push_back(String(a.minutes) + ":" + String(a.days) + ":" + (a.on ? "1" : "0"));
+    return l;
+}
+static std::vector<String> noteLines()
+{
+    std::vector<String> l;
+    for (const Note &n : settings.notes) l.push_back((n.done ? "1" : "0") + n.text);
+    return l;
 }
 
 void settingsLoad()
@@ -100,7 +143,8 @@ bool settingsSave()
     for (auto &f : FLAGS) all += String(f.name) + "=" + (settings.*f.value ? "1\n" : "0\n");
     for (auto &n : NUMBERS) all += String(n.name) + "=" + String(settings.*n.value) + "\n";
     for (auto &c : COLORS) all += String(c.name) + "=" + colorText(settings.*c.value) + "\n";
-    all += "bg=" + settings.bg + "\nreplies=" + joined('\t') + "\n";
+    all += "bg=" + settings.bg + "\nreplies=" + joined(settings.replies, '\t') + "\napps=" + joined(settings.apps, '\t') +
+           "\nalarms=" + joined(alarmLines(), '\t') + "\nnotes=" + joined(noteLines(), '\t') + "\n";
     File f = SD_MMC.open(TEMP_NAME, FILE_WRITE);
     if (!f) return false;
     bool ok = f.write((const uint8_t *)all.c_str(), all.length()) == all.length();
@@ -116,6 +160,7 @@ String settingsJson()
     for (auto &f : FLAGS) j += String(",\"") + f.name + "\":" + (settings.*f.value ? "true" : "false");
     for (auto &n : NUMBERS) j += String(",\"") + n.name + "\":" + String(settings.*n.value);
     for (auto &c : COLORS) j += String(",\"") + c.name + "\":\"" + colorText(settings.*c.value) + "\"";
-    return j + ",\"bg\":\"" + settings.bg + "\",\"replies\":" + jsonQuote(joined('\n')) + "}";
+    return j + ",\"bg\":\"" + settings.bg + "\",\"replies\":" + jsonQuote(joined(settings.replies, '\n')) + ",\"apps\":" + jsonQuote(joined(settings.apps, '\n')) +
+           ",\"alarms\":" + jsonQuote(joined(alarmLines(), '\n')) + ",\"notes\":" + jsonQuote(joined(noteLines(), '\n')) + "}";
 }
 void settingsReport() { if (state.phoneApp) bleSend(settingsJson()); }

@@ -288,6 +288,15 @@ void gbHandleLine(const std::string &line)
         state.weather = String((int)lround(f["temp"].toFloat() - 273.15f)) + "°C " + f["txt"];
         if (f["loc"].length()) state.weather += ", " + f["loc"];
         uiWeatherChanged();
+    } else if (type == "forecast") {
+        state.forecast = f["days"];
+        uiToolChanged();
+    } else if (type == "events") {
+        state.eventsAllowed = f["ok"] != "false";
+        state.events = f["list"];
+        uiToolChanged();
+    } else if (type == "camera") {
+        uiCameraDone(f["msg"]);
     } else if (type == "gps") {
         double lat = f["lat"].toDouble(), lon = f["lon"].toDouble();
         if (f["lat"].length() && f["lon"].length() && fabs(lat) <= 85 && fabs(lon) <= 180) {
