@@ -104,6 +104,7 @@ static void onLine(const std::string &line)
 {
     lastLine = millis();
     gbSetTime(line);
+    if (line.rfind("GB({\"t\":\"photo\"", 0) == 0) keep(line);        // gehört zu einer Nachricht davor
     if (!gbIsMessage(line)) return;
     keep(line);
     if (!found) vibrate(VIB_MESSAGE);

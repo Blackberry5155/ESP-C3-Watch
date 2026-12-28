@@ -36,7 +36,7 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 - **Ruhezeit** (Handy-App unter **Anpassen** oder an der Uhr unter **Einstellungen**, ab Firmware 2.6.0): Dann schaut sie nur alle 30 Minuten nach und vibriert nicht für Nachrichten. Wecker, Timer und Anrufe melden sich trotzdem.
 - **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 5 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 15 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
 - Navigationsansagen, Musikanzeige, Tempo und **Uhr suchen** gehen nur bei eingeschaltetem Display.
-- Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild oder eine Datei übertragen wird, Musik aus ihrem Lautsprecher läuft, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
+- Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild, ein Foto oder eine Datei übertragen wird, Musik aus ihrem Lautsprecher läuft, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
 
 ### Tiefschlaf
 - **Einschlafen:** BOOT halten. Nach 1 Sekunde steht „Weiter halten“, nach 3 Sekunden „Tiefschlaf“: dann loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
@@ -118,6 +118,10 @@ Die App **Nachrichten** zeigt oben, wer zuletzt geschrieben hat (grün: WhatsApp
 - Heissen zwei Leute gleich, stehen die letzten Ziffern der Nummer dahinter.
 - An Gruppen geht nur Antworten. Bilder, Emojis und Tonaufnahmen gehen nicht.
 - In Signal muss unter **Einstellungen → Benachrichtigungen → Anzeigen** „Name und Nachricht“ gewählt sein.
+- **Fotos** (ab Firmware 2.9.0 und Handy-App 1.10.0): Unter der Nachricht steht **Foto ansehen**. Dafür gilt:
+  - Das Foto muss am Handy schon geladen sein. In Signal und WhatsApp dafür den automatischen Download von Fotos einschalten; kommt es später, erscheint die Taste nachträglich.
+  - Es geht nur, was die App ihrer Mitteilung beilegt, auch bei anderen Apps. Videos und Fotos zum einmaligen Ansehen gehören nicht dazu.
+  - Nach einem Neustart der Handy-App oder nach 40 neueren Fotos ist es nur noch am Handy zu sehen.
 - Kontakte liegen in `/kontakte.txt` und `/telefonbuch.txt` auf der SD-Karte. Der Verlauf ist nach einem Neustart leer.
 
 ## Gemini

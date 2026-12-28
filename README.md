@@ -8,6 +8,7 @@ Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, da
 
 ## Was sie kann
 - **WhatsApp und Signal:** lesen, antworten und neue Nachrichten schreiben, getippt oder gesprochen
+- **Fotos:** was dir jemand schickt, an der Uhr mit **Foto ansehen** öffnen
 - **Anrufe:** Vibration und Anzeige, auch wenn die Uhr schläft
 - **Gemini:** Frage sprechen oder tippen, die Antwort steht auf der Uhr. Läuft über die Gemini-App am Handy, ohne API-Schlüssel
 - **Navigation:** Abbiegehinweise aus Google Maps und eine Karte von OpenStreetMap
@@ -85,6 +86,7 @@ Geschützt ist:
 - **Sperre:** Mit einer PIN zeigt die gesperrte Uhr weder Namen noch Texte von Nachrichten, auch keine Dateien. Nach fünf falschen Eingaben wartet sie immer länger, auch nach einem Neustart.
 
 Das solltest du wissen:
+- **Fotos aus Nachrichten:** Die App hält kleine Fassungen der letzten 40 nur im Arbeitsspeicher. Zur Uhr geht ein Foto erst, wenn du es dort öffnest; gespeichert wird es nicht.
 - **Uhr verloren oder gestohlen:** Ohne PIN sieht jeder, der sie hat, Nachrichten und auch Codes aus Mitteilungen, solange dein Handy in der Nähe ist. Sperre sie in der App unter **Uhr → Sperre**; das wirkt nur, wenn die Uhr noch in Reichweite ist und sich meldet. Tippe sonst auf **Uhr entfernen**.
 - **Grenzen der PIN:** Sie hält Neugierige ab, nicht jemanden mit Werkzeug: Über USB lässt sich der Speicher auslesen und eine andere Firmware aufspielen, und die SD-Karte ist lesbar. Das Zifferblatt bleibt sichtbar, auch ein Termin darauf.
 - **Sicherungsdatei:** Sie ist nicht verschlüsselt. Notizen, Antworten und eigene Bilder stehen lesbar darin, PIN und Kopplung nicht.

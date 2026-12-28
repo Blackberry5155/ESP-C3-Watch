@@ -139,6 +139,7 @@ void loop()
         otaPoll();
         backgroundPoll();
         transferPoll();
+        photoPoll();
         diagPoll();
         if (sleepWanted) sleepNow(screenPower);
         napPoll();

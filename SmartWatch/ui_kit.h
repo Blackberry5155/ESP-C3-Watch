@@ -43,6 +43,15 @@ extern const Tool TOOLS[];                        // tools.cpp
 extern const int TOOL_COUNT;
 extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL;
 
+// Ein Bild anzeigen (files.cpp): label steht da, bis es gelesen ist
+lv_obj_t *pictureBegin(lv_obj_t *parent, const char *text);
+void pictureData(uint8_t *data, size_t size);     // JPEG oder PNG aus malloc(), wird danach freigegeben
+void pictureTick();
+
+// Fotos aus Nachrichten (photo.cpp)
+void photoShow(lv_obj_t *parent, uint32_t id);
+void photoTick();
+
 // Wecker (alarm.cpp)
 void alarmTick();                                 // aus tick()
 bool alarmRinging();

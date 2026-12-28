@@ -68,6 +68,7 @@ class BleLinkTest {
                 "GET" -> card[p[2]].let { if (it == null) answer(g, "ERR Die Datei gibt es nicht mehr") else { sending = it; at = p[1].toInt(); acked = at; answer(g, "SIZE ${it.size}") } }
                 "ACK" -> acked = p[1].toInt()
                 "STOP" -> { sending = null; size = -1 }
+                "PIC" -> if (p[1] != "7") answer(g, "ERR Das Foto ist an der Uhr nicht mehr offen") else { got.reset(); stored = 0; size = p[2].toInt(); name = "foto"; answer(g, "OK 0") }
                 "PUT" -> { got.reset(); stored = 0; size = p[1].toInt(); name = p[2]; answer(g, "OK 0") }
                 "END" -> { card[name] = got.toByteArray(); answer(g, "DONE") }
                 "DEL" -> answer(g, if (card.remove(p[1]) == null) "ERR Die Datei gibt es nicht mehr" else "DONE")
@@ -183,6 +184,12 @@ class BleLinkTest {
         assertNotNull(runCatching { ble.delete("/neu.bin") }.exceptionOrNull())
         Watch.callback(Watch.links.last().first) { onCharacteristicChanged(Watch.links.last().first, Watch.voice, byteArrayOf(1, 0, 0, 0, 5)) }
         until { "ton" in events }
+    }
+    @Test fun foto() = runBlocking {
+        ready()
+        ble.photo(7, song.copyOf(30_001)); assertArrayEquals(song.copyOf(30_001), Watch.card["foto"])
+        assertEquals("Das Foto ist an der Uhr nicht mehr offen.", runCatching { ble.photo(8, song) }.exceptionOrNull()!!.message)
+        ble.photo(7, song.copyOf(500)); assertEquals(500, Watch.card["foto"]!!.size)
     }
     @Test fun verlorenesPaket() = runBlocking {
         ready()

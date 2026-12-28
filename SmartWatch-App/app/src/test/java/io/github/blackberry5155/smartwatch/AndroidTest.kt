@@ -31,10 +31,64 @@ class AndroidTest {
     private val sent = mutableListOf<String>()
     private val now = System.currentTimeMillis() + 5000
     private lateinit var messages: Messages
+    private val shipped = mutableListOf<Pair<Long, ByteArray>>()
+    private var broken = false
+    private val photos = Photos(app, kotlinx.coroutines.MainScope(), { sent += it }) { id, jpeg -> if (broken) error("weg"); shipped += id to jpeg }
+    private fun wait(done: () -> Boolean) { for (i in 0 until 300) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); if (done()) return; Thread.sleep(10) }; fail("kam nicht: $sent ${Log.text().takeLast(300)}") }
+    private fun image(w: Int, h: Int): android.net.Uri {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2060C0.toInt()) }
+        return android.net.Uri.fromFile(java.io.File.createTempFile("foto", ".jpg", app.cacheDir).apply { outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 90, it) } })
+    }
+    private fun chatWith(vararg m: Pair<Long, android.net.Uri?>, type: String = "image/jpeg", text: String = "📷 Foto"): Notification {
+        val style = Notification.MessagingStyle(Person.Builder().setName("Ich").build())
+        m.forEach { (at, uri) -> style.addMessage(Notification.MessagingStyle.Message(text, now + at, Person.Builder().setName("Lea").build()).apply { if (uri != null) setData(type, uri) }) }
+        return Notification.Builder(app, "c").setSmallIcon(R.drawable.ic_watch).setStyle(style).build()
+    }
+    private fun field(line: String, key: String) = Regex("\"$key\":(\\d+)").find(line)!!.groupValues[1].toLong()
+
+    @Test fun `Foto aus einer Nachricht`() {
+        val signal = "org.thoughtcrime.securesms"
+        post(signal, chatWith(0L to null)); assertEquals(1, sent.size)              // noch nicht geladen
+        val first = image(1200, 900); post(signal, chatWith(0L to first))
+        wait { messages.flush(); sent.size == 2 }
+        assertTrue(sent[0], sent[0].contains("\"body\":\"Foto\"")); assertTrue(sent[1], sent[1].startsWith("GB({\"t\":\"photo\""))
+        assertEquals(field(sent[0], "at"), field(sent[1], "at")); assertEquals(field(sent[0], "id"), field(sent[1], "id"))
+        // zwei auf einmal gehören zu derselben Zeile; das alte kommt nicht noch einmal
+        post(signal, chatWith(0L to first, 10L to image(300, 200), 20L to image(100, 4000)))
+        wait { messages.flush(); sent.size == 5 }
+        val at = field(sent[2], "at"); assertEquals(listOf(at, at), sent.drop(3).map { field(it, "at") }); assertEquals(2, sent.drop(3).map { field(it, "p") }.toSet().size)
+        for ((line, size) in listOf(sent[1] to (362 to 271))) {
+            photos.show(field(line, "p")); wait { shipped.size == 1 }
+            val b = android.graphics.BitmapFactory.decodeByteArray(shipped[0].second, 0, shipped[0].second.size)
+            assertEquals(size, b.width to b.height); assertTrue(shipped[0].second.size < 60_000)
+            assertTrue(android.graphics.Color.blue(b.getPixel(100, 100)) > 150)
+        }
+        broken = true; photos.show(field(sent[1], "p")); wait { sent.size == 6 }; assertTrue(sent[5], sent[5].contains("kam nicht an"))
+        photos.show(99); assertTrue(sent[6], sent[6].contains("\"p\":99,\"msg\":\"Das Foto ist nicht mehr da"))
+        // kein Bild, und eines, das sich nicht lesen lässt
+        post(signal, chatWith(30L to image(50, 50), type = "video/mp4")); post(signal, chatWith(40L to android.net.Uri.parse("content://weg/1"), text = ""))
+        repeat(30) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(10) }; messages.flush()
+        assertEquals(9, sent.size); assertTrue(sent[8], sent[8].contains("\"body\":\"Foto\""))
+    }
+    @Test fun `Foto aus anderen Apps`() {
+        val b = Bitmap.createBitmap(800, 800, Bitmap.Config.ARGB_8888)
+        post("com.klingel", Notification.Builder(app, "c").setSmallIcon(R.drawable.ic_watch).setContentTitle("Tür").setContentText("Jemand ist da").setStyle(Notification.BigPictureStyle().bigPicture(b)).build())
+        wait { messages.flush(); sent.size == 2 }
+        assertEquals(field(sent[0], "id"), field(sent[1], "id")); photos.show(field(sent[1], "p")); wait { shipped.size == 1 }
+    }
+    @Test fun `Solange die Uhr schläft, bleiben mehrere Nachrichten eines Chats`() {
+        val wa = "com.whatsapp"
+        fun quiet(n: Notification) = messages.posted(StatusBarNotification(wa, wa, 1, "x", 10001, 1, 0, n, Process.myUserHandle(), System.currentTimeMillis() + 60_000), null)
+        for (i in 1..9) quiet(chat(null, Triple("Anna", "Nr $i", i * 10L)))
+        messages.flush(); assertEquals((4..9).map { "Nr $it" }, sent.map { Regex("Nr \\d").find(it)!!.value })
+    }
+    @Test fun `Grösse der Fotos`() {
+        assertEquals(362 to 271, Photos.fit(4000, 3000)); assertEquals(300 to 400, Photos.fit(3000, 4000)); assertEquals(200 to 100, Photos.fit(200, 100)); assertEquals(8 to 400, Photos.fit(10, 9000))
+    }
 
     @Before fun fresh() {
         app.getSharedPreferences("t", 0).edit().clear().commit()
-        messages = Messages(app, app.getSharedPreferences("t", 0)) { sent += it }
+        messages = Messages(app, app.getSharedPreferences("t", 0), photos) { sent += it }
     }
     private fun post(pkg: String, n: Notification, id: Int = 1): StatusBarNotification {
         val s = StatusBarNotification(pkg, pkg, id, "x", 10001, 1, 0, n, Process.myUserHandle(), System.currentTimeMillis() + 60_000)

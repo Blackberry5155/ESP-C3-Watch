@@ -12,11 +12,15 @@ LV_FONT_DECLARE(font_de_44);
 LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
-struct Message { uint32_t id; String src, title, body; bool chat, unread; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.8.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
+static const char *const FW_VERSION = "2.9.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
-struct ChatLine { String text; bool mine; time_t at; uint32_t id; String note; };   // id/note: eigene Nachricht und ihr Stand
+struct ChatLine {
+    String text; bool mine; time_t at;
+    uint32_t id; String note;                 // eigene Nachricht: Auftrag und sein Stand; sonst Nummer vom Handy
+    std::vector<uint32_t> photos = {};        // Nummern der Fotos, die das Handy dazu hat (photo.cpp)
+};
 struct Chat {
     uint32_t uid; int app; String name;
     uint32_t id;                              // letzte Mitteilung
@@ -117,6 +121,13 @@ void fileDelete(const String &path);          // Datei oder leerer Ordner; gesch
 bool fileDeleted(String &error);              // true = erledigt, error leer = gelöscht
 void filePhoneSays(const String &text);       // Antwort der Handy-App auf Abspielen oder Kopieren (files.cpp)
 bool filesDecoding();                         // ein Bild wird gerade gelesen
+
+// Fotos aus Nachrichten (photo.cpp)
+bool photoControl(const String &cmd);         // vom Handy, siehe ota.cpp
+bool photoData(const uint8_t *data, size_t length);
+void photoPoll();
+bool photoBusy();
+void photoPhoneSays(uint32_t id, const String &text);    // das Handy kann es nicht schicken
 
 // Musik aus dem Lautsprecher (player.cpp)
 bool playable(const char *name);
@@ -307,6 +318,7 @@ void uiBootButton();                          // Display ein/aus
 void uiMessagesChanged();
 void uiNewMessage();
 void uiChatChanged(uint32_t uid);              // offenen Chat neu zeichnen
+void uiPhotoAdded(uint32_t id);               // zu dieser Mitteilung gibt es jetzt ein Foto
 void uiShowMessages();
 void uiShowNav();
 void uiShowClock();

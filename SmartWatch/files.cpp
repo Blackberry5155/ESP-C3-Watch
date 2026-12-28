@@ -44,21 +44,23 @@ static String nameOf(const String &path) { return path.substring(path.lastIndexO
 
 // ---------- Bilder ----------
 // Ein eigener Task liest und verkleinert das Bild, die Oberfläche läuft weiter
-static const int PIC_W = 340, PIC_H = 360;
+static const int PIC_W = 340, PIC_H = 360, PHOTO_W = 362, PHOTO_H = 400;     // PHOTO_W, PHOTO_H: gleich in Photos.kt
 static const uint32_t MAX_PICTURE = 5 * 1024 * 1024;
 static std::atomic<bool> decoding{ false };
 static unsigned ticket = 0;                       // nur das zuletzt verlangte Bild wird gezeigt
 static String wantedPicture;
+static uint8_t *wantedData = nullptr;             // oder ein Bild aus dem Speicher
+static size_t wantedSize;
 static lv_obj_t *pictureLabel;                    // steht da, bis das Bild kommt
 bool filesDecoding() { return decoding; }
 
 struct Picture { uint8_t *pixels = nullptr; int w = 0, h = 0; const char *error = nullptr; };
 // step: Bytes pro Bildpunkt der Quelle (2 = RGB565 mit dem höheren Byte zuerst). turn: 3, 6 oder 8 wie im Exif-Feld
-static void shrink(Picture &out, const uint8_t *in, int w, int h, int step, int turn)
+static void shrink(Picture &out, const uint8_t *in, int w, int h, int step, int turn, int maxW, int maxH)
 {
     const bool side = turn == 6 || turn == 8;
     const int W = side ? h : w, H = side ? w : h;
-    const float scale = min(1.0f, min((float)PIC_W / W, (float)PIC_H / H));
+    const float scale = min(1.0f, min((float)maxW / W, (float)maxH / H));
     out.w = max(1, (int)(W * scale));
     out.h = max(1, (int)(H * scale));
     out.pixels = (uint8_t *)ps_malloc(out.w * out.h * 2);
@@ -98,10 +100,45 @@ static int exifTurn(const uint8_t *d, size_t size)        // Handys speichern Ho
     }
     return 1;
 }
+static const char *CANNOT = "Dieses Bild kann die Uhr nicht zeigen. In der Handy-App kannst du es ansehen.";
+static const char *TOO_BIG = "Dieses Bild ist zu gross für die Uhr. In der Handy-App kannst du es ansehen.";
+static void decode(Picture &out, const uint8_t *data, size_t size, int maxW, int maxH)
+{
+    if (size > 26 && !memcmp(data, "\x89PNG", 4)) {
+        auto be = [&](int o) { return (uint32_t)data[o] << 24 | data[o + 1] << 16 | data[o + 2] << 8 | data[o + 3]; };
+        const uint64_t dots = (uint64_t)be(16) * be(20);
+        unsigned char *rgba = nullptr;
+        unsigned w = 0, h = 0;
+        if (!dots || dots > 700000) out.error = dots ? TOO_BIG : CANNOT;
+        else if (lodepng_decode32(&rgba, &w, &h, data, size) || !w || !h) out.error = CANNOT;
+        else shrink(out, rgba, w, h, 4, 1, maxW, maxH);
+        if (rgba) lv_mem_free(rgba);
+    } else if (size > 26 && data[0] == 0xFF && data[1] == 0xD8) {
+        esp_jpeg_image_cfg_t cfg = {};
+        cfg.indata = (uint8_t *)data;
+        cfg.indata_size = size;
+        cfg.out_format = JPEG_IMAGE_FORMAT_RGB888;
+        esp_jpeg_image_output_t info = {};
+        uint8_t *rgb = nullptr;
+        if (esp_jpeg_get_image_info(&cfg, &info) != ESP_OK || info.width < 8 || info.height < 8) out.error = CANNOT;      // auch progressive JPEG
+        else {
+            int by = 0;                           // so stark verkleinern, wie es ohne sichtbaren Verlust geht
+            while (by < 3 && max(info.width, info.height) >> (by + 1) >= max(maxW, maxH)) by++;
+            cfg.out_scale = (esp_jpeg_image_scale_t)by;
+            const uint64_t dots = (uint64_t)(info.width >> by) * (info.height >> by);
+            if (dots <= 1200000) rgb = (uint8_t *)ps_malloc(dots * 3);
+            cfg.outbuf = rgb;
+            cfg.outbuf_size = dots * 3;
+            if (!rgb) out.error = TOO_BIG;
+            else if (esp_jpeg_decode(&cfg, &info) != ESP_OK) out.error = CANNOT;
+            else shrink(out, rgb, info.width, info.height, 3, exifTurn(data, size), maxW, maxH);
+        }
+        free(rgb);
+    } else if (size == 410 * 502 * 2) shrink(out, data, 410, 502, 2, 1, maxW, maxH);      // Hintergrundbild der Uhr
+    else out.error = CANNOT;
+}
 static Picture decodePicture(const String &path)
 {
-    static const char *CANNOT = "Dieses Bild kann die Uhr nicht zeigen. In der Handy-App kannst du es ansehen.";
-    static const char *TOO_BIG = "Dieses Bild ist zu gross für die Uhr. In der Handy-App kannst du es ansehen.";
     Picture out;
     File f;
     if (SD_MMC.exists(path)) f = SD_MMC.open(path);
@@ -112,46 +149,21 @@ static Picture decodePicture(const String &path)
     const bool ok = f.read(data, size) == size;
     f.close();
     if (!ok) out.error = "Die Datei lässt sich nicht lesen.";
-    else if (size > 26 && !memcmp(data, "\x89PNG", 4)) {
-        auto be = [&](int o) { return (uint32_t)data[o] << 24 | data[o + 1] << 16 | data[o + 2] << 8 | data[o + 3]; };
-        const uint64_t dots = (uint64_t)be(16) * be(20);
-        unsigned char *rgba = nullptr;
-        unsigned w = 0, h = 0;
-        if (!dots || dots > 700000) out.error = dots ? TOO_BIG : CANNOT;
-        else if (lodepng_decode32(&rgba, &w, &h, data, size) || !w || !h) out.error = CANNOT;
-        else shrink(out, rgba, w, h, 4, 1);
-        if (rgba) lv_mem_free(rgba);
-    } else if (size > 26 && data[0] == 0xFF && data[1] == 0xD8) {
-        esp_jpeg_image_cfg_t cfg = {};
-        cfg.indata = data;
-        cfg.indata_size = size;
-        cfg.out_format = JPEG_IMAGE_FORMAT_RGB888;
-        esp_jpeg_image_output_t info = {};
-        uint8_t *rgb = nullptr;
-        if (esp_jpeg_get_image_info(&cfg, &info) != ESP_OK || info.width < 8 || info.height < 8) out.error = CANNOT;      // auch progressive JPEG
-        else {
-            int by = 0;                           // so stark verkleinern, wie es ohne sichtbaren Verlust geht
-            while (by < 3 && max(info.width, info.height) >> (by + 1) >= PIC_H) by++;
-            cfg.out_scale = (esp_jpeg_image_scale_t)by;
-            const uint64_t dots = (uint64_t)(info.width >> by) * (info.height >> by);
-            if (dots <= 1200000) rgb = (uint8_t *)ps_malloc(dots * 3);
-            cfg.outbuf = rgb;
-            cfg.outbuf_size = dots * 3;
-            if (!rgb) out.error = TOO_BIG;
-            else if (esp_jpeg_decode(&cfg, &info) != ESP_OK) out.error = CANNOT;
-            else shrink(out, rgb, info.width, info.height, 3, exifTurn(data, size));
-        }
-        free(rgb);
-    } else if (size == 410 * 502 * 2) shrink(out, data, 410, 502, 2, 1);      // Hintergrundbild der Uhr
-    else out.error = CANNOT;
+    else decode(out, data, size, PIC_W, PIC_H);
     free(data);
     return out;
 }
-struct Job { String path; unsigned ticket; };
+struct Job { String path; unsigned ticket; uint8_t *data; size_t size; };
 static void pictureTask(void *arg)
 {
     Job *job = (Job *)arg;
-    Picture p = decodePicture(job->path);
+    Picture p;
+    if (!job->data) p = decodePicture(job->path);
+    else {
+        decode(p, job->data, job->size, PHOTO_W, PHOTO_H);
+        free(job->data);
+        if (p.error) p.error = "Das Foto lässt sich nicht anzeigen.";
+    }
     lvgl_port_lock(-1);
     if (job->ticket == ticket && pictureLabel) {
         if (p.error) lv_label_set_text(pictureLabel, p.error);
@@ -181,14 +193,27 @@ static void pictureTask(void *arg)
     delete job;
     vTaskDelete(nullptr);
 }
-static void startPicture()                        // aus tick(): immer nur eines aufs Mal
+lv_obj_t *pictureBegin(lv_obj_t *parent, const char *text)
 {
-    if (!wantedPicture.length() || decoding) return;
-    Job *job = new Job{ wantedPicture, ticket };
+    ticket++;
     wantedPicture = "";
+    free(wantedData);
+    wantedData = nullptr;
+    pictureLabel = wrapped(parent, text, &font_de_20, GREY);
+    lv_obj_add_event_cb(pictureLabel, [](lv_event_t *e) { if (lv_event_get_target(e) == pictureLabel) pictureLabel = nullptr; }, LV_EVENT_DELETE, nullptr);
+    return pictureLabel;
+}
+void pictureData(uint8_t *data, size_t size) { free(wantedData); wantedData = data; wantedSize = size; }
+void pictureTick()                                // immer nur eines aufs Mal
+{
+    if ((!wantedPicture.length() && !wantedData) || decoding) return;
+    Job *job = new Job{ wantedPicture, ticket, wantedData, wantedSize };
+    wantedPicture = "";
+    wantedData = nullptr;
     decoding = true;
     if (xTaskCreatePinnedToCore(pictureTask, "bild", 8192, job, 1, nullptr, 0) == pdPASS) return;
     decoding = false;
+    free(job->data);
     delete job;
     if (pictureLabel) lv_label_set_text(pictureLabel, "Zu wenig Speicher.");
 }
@@ -278,8 +303,7 @@ static void showFile()
     wrapped(o, name.c_str());
     label(o, sizeText(targetSize).c_str(), &font_de_20, GREY);
     if (kind == K_PICTURE) {
-        pictureLabel = wrapped(o, "Bild wird geladen...", &font_de_20, GREY);
-        lv_obj_add_event_cb(pictureLabel, [](lv_event_t *e) { if (lv_event_get_target(e) == pictureLabel) pictureLabel = nullptr; }, LV_EVENT_DELETE, nullptr);
+        pictureBegin(o, "Bild wird geladen...");
         wantedPicture = target;
     } else if (used) {
         lv_obj_t *l = wrapped(o, text.c_str());
@@ -348,7 +372,6 @@ static void filesOpen(lv_obj_t *t)
 static void filesTick()
 {
     updatePhoneNote();
-    startPicture();
     String error;
     if (fileDeleted(error)) {
         if (error.length()) uiAlert("Löschen", error + ".");

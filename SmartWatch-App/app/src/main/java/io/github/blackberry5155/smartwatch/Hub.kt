@@ -56,6 +56,7 @@ object Hub : BleLink.Events {
     lateinit var finder: Finder; private set
     lateinit var outbox: Outbox; private set
     lateinit var messages: Messages; private set
+    lateinit var photos: Photos; private set
     lateinit var assistant: Assistant; private set
     lateinit var pictures: Pictures; private set
     lateinit var custom: Customizer; private set
@@ -81,7 +82,8 @@ object Hub : BleLink.Events {
         music = Music(app, ble::send)
         gps = Gps(app, ble::send)
         finder = Finder(app)
-        messages = Messages(app, settings, ble::send)
+        photos = Photos(app, scope, ble::send) { id, jpeg -> withContext(Dispatchers.Default) { ble.photo(id, jpeg) } }
+        messages = Messages(app, settings, photos, ble::send)
         outbox = Outbox(app, settings, messages, contacts) { ble.ready && normal && ble.sendNow(it) }
         assistant = Assistant(app, scope, ble)
         pictures = Pictures(app)
@@ -170,6 +172,7 @@ object Hub : BleLink.Events {
             "log" -> Log.add("Uhr: ${j.optString("m").take(400)}")
             "status" -> if (j.has("bat")) watch.value = watch.value.copy(battery = j.getInt("bat"))
             "notify" -> if (action == "REPLY") messages.reply(j.getLong("id"), j.getString("msg")) else messages.dismiss(j.getLong("id"))
+            "photo" -> photos.show(j.getLong("id"))
             "send" -> outbox.add(j.getLong("id"), j.getString("app"), j.getString("name"), j.getString("msg"))
             "config" -> custom.report(j)
             "contacts" -> contacts.lines().forEach(ble::send)

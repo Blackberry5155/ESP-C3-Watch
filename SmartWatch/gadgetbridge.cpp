@@ -187,8 +187,20 @@ static void chatNote(uint32_t id, const String &note)
 {
     for (Chat &c : state.chats) for (ChatLine &l : c.lines) if (l.id == id && l.mine) { l.note = note; uiChatChanged(c.uid); return; }
 }
+static void addPhoto(uint32_t id, uint32_t line, uint32_t photo)
+{
+    bool added = false;
+    auto add = [&](std::vector<uint32_t> &all) {
+        if (!photo || all.size() >= 5 || std::find(all.begin(), all.end(), photo) != all.end()) return;
+        all.push_back(photo);
+        added = true;
+    };
+    for (Message &m : state.messages) if (m.id == id && !m.chat) add(m.photos);
+    if (line) for (Chat &c : state.chats) for (ChatLine &l : c.lines) if (!l.mine && l.id == line) add(l.photos);
+    if (added) uiPhotoAdded(id);
+}
 // Liefert false, wenn das Handy nur dieselbe Mitteilung noch einmal geschickt hat
-static bool chatReceive(int app, uint32_t id, String name, String text, bool canReply)
+static bool chatReceive(int app, uint32_t id, String name, String text, bool canReply, uint32_t line)
 {
     name.replace('\n', ' ');
     name.trim();
@@ -202,9 +214,10 @@ static bool chatReceive(int app, uint32_t id, String name, String text, bool can
         }
     if (!c.uid) c.uid = nextUid++;
     bool repeated = !c.lines.empty() && c.lines.back().text == text && (c.id == id || c.lines.back().mine);
+    if (line && !c.lines.empty() && !c.lines.back().mine) repeated = c.lines.back().id == line;     // zwei Fotos haben denselben Text
     c.id = id;
     if (canReply && !c.saved) c.saved = contactSave(app, name);        // nur echte Chats, keine Hinweise wie "Backup läuft"
-    if (!repeated) { chatAppend(c, text, false); c.unread++; }
+    if (!repeated) { chatAppend(c, text, false, line); c.unread++; }
     state.chats.insert(state.chats.begin(), c);
     if (state.chats.size() > 20) state.chats[20].lines.clear();     // Verlauf nur für die letzten 20
     if (state.chats.size() > MAX_CONTACTS) state.chats.pop_back();
@@ -261,7 +274,7 @@ void gbHandleLine(const std::string &line)
         if (state.messages.size() > 20) state.messages.pop_back();
         if (chat)
             fresh = chatReceive(app, id, title, f["body"].length() ? f["body"] : String("(Emoji, Bild oder Sprachnachricht)"),
-                                f["reply"] == "true");
+                                f["reply"] == "true", strtoul(f["at"].c_str(), nullptr, 10));
         uiMessagesChanged();
         if (fresh) uiNewMessage();
     } else if (type == "notify-") {
@@ -288,6 +301,10 @@ void gbHandleLine(const std::string &line)
         uiMusicChanged();
     } else if (type == "file") {
         filePhoneSays(f["msg"]);
+    } else if (type == "photo") {
+        const uint32_t photo = strtoul(f["p"].c_str(), nullptr, 10);
+        if (f.count("msg")) photoPhoneSays(photo, f["msg"]);
+        else addPhoto(id, strtoul(f["at"].c_str(), nullptr, 10), photo);
     } else if (type == "weather") {
         state.weather = String((int)lround(f["temp"].toFloat() - 273.15f)) + "°C " + f["txt"];
         if (f["loc"].length()) state.weather += ", " + f["loc"];

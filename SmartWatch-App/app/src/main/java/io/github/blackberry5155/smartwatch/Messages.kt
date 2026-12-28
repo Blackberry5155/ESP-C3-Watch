@@ -6,21 +6,29 @@ import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.graphics.drawable.toBitmap
 
 /** Mitteilungen des Handys: was auf die Uhr kommt, und Antworten darauf. */
-class Messages(private val context: Context, private val settings: SharedPreferences, private val send: (String) -> Unit) {
+class Messages(private val context: Context, private val settings: SharedPreferences, private val photos: Photos, private val send: (String) -> Unit) {
     class ReplyWay(val intent: PendingIntent, val inputs: Array<RemoteInput>)
-    data class Line(val time: Long, val sender: String?, val text: String)      // sender null: selbst geschrieben
+    data class Line(val time: Long, val sender: String?, val text: String, val photo: Uri? = null)      // sender null: selbst geschrieben
 
     private val keys = HashMap<Long, String>()                 // Nummer auf der Uhr -> Mitteilung
     private val shown = HashMap<String, Long>()                // neueste gesendete Nachricht je Mitteilung
     private val content = HashMap<String, String>()
     private val waysById = HashMap<Long, ReplyWay>()
     private val waysByChat = HashMap<Pair<ChatApp, String>, ReplyWay>()
-    private val waiting = LinkedHashMap<Long, String>()        // solange die Uhr nicht verbunden ist
+    private class Waiting(val id: Long, val chat: Boolean, val line: String)
+    private val waiting = ArrayList<Waiting>()                 // solange die Uhr nicht verbunden ist
+    private val places = object : LinkedHashMap<Long, Long>() {      // gesendete Nachricht -> Zeile auf der Uhr, in der sie steht
+        override fun removeEldestEntry(eldest: Map.Entry<Long, Long>) = size > 200
+    }
     // Was beim Start der App schon da war, kommt nicht noch einmal. Bleibt bis zum nächsten Start gleich.
     private val old = settings.getLong("seen", System.currentTimeMillis())
     private var maps: String? = null
@@ -63,10 +71,14 @@ class Messages(private val context: Context, private val settings: SharedPrefere
 
         val lines = if (calling) null else conversation(n)
         val body: String
+        val at: Long                              // Nummer der Zeile auf der Uhr
         if (lines != null) {
             val before = shown[sbn.key] ?: old
             val fresh = lines.filter { it.sender != null && it.time > before }
             lines.maxOfOrNull { it.time }?.let { shown[sbn.key] = maxOf(before, it) }
+            at = fresh.lastOrNull()?.let { number("${sbn.key}/${it.time}") } ?: 0
+            fresh.takeLast(5).forEach { places[number("${sbn.key}/${it.time}")] = at }
+            offer(id, sbn.key, lines)
             if (fresh.isEmpty()) return
             val group = n.extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)
             body = fresh.takeLast(5).joinToString("\n") { if (group && !it.sender.isNullOrEmpty()) "${it.sender}: ${it.text}" else it.text }
@@ -75,16 +87,33 @@ class Messages(private val context: Context, private val settings: SharedPrefere
             if (title.isEmpty() && body.isEmpty()) return
             if (sbn.postTime <= old && sbn.key !in content) return
             if (content.put(sbn.key, title + "\n" + body) == title + "\n" + body) return
+            at = number("${sbn.key}/${sbn.postTime}")
+            if (!calling && (n.extras.containsKey(Notification.EXTRA_PICTURE) || n.extras.containsKey(Notification.EXTRA_PICTURE_ICON))) photos.offer(at, { picture(n) }) { pass(id, true, photoLine(id, at, at)) }
         }
         settings.edit().putLong("seen", maxOf(settings.getLong("seen", 0), sbn.postTime)).apply()
         val line = Protocol.line("notify", "id" to id, "src" to if (calling) "Anruf" else label(pkg), "title" to Protocol.fit(title, 300),
-            "body" to Protocol.fit(body, 3000), "reply" to (way != null))
-        if (Hub.ble.ready) send(line) else {
-            waiting.remove(id)
-            waiting[id] = line
-            if (waiting.size > 10) waiting.remove(waiting.keys.first())
-        }
+            "body" to Protocol.fit(body, 3000), "reply" to (way != null), "at" to at)
+        pass(id, lines != null, line)
     }
+
+    /** An die Uhr oder aufheben, bis sie da ist: von einem Chat die letzten Nachrichten, sonst nur den neusten Stand. */
+    private fun pass(id: Long, chat: Boolean, line: String) {
+        if (Hub.ble.ready) return send(line)
+        if (!chat) waiting.removeAll { it.id == id }
+        waiting += Waiting(id, chat, line)
+        if (waiting.count { it.id == id } > 6) waiting.removeAt(waiting.indexOfFirst { it.id == id })
+        if (waiting.size > 20) waiting.removeAt(0)
+    }
+    private fun photoLine(id: Long, at: Long, photo: Long) = Protocol.line("photo", "id" to id, "at" to at, "p" to photo)
+    /** Fotos zu Nachrichten, die schon auf der Uhr stehen. Signal liefert sie oft erst nach, wenn sie geladen sind. */
+    private fun offer(id: Long, key: String, lines: List<Line>) = lines.forEach { l ->
+        val photo = number("$key/${l.time}")
+        val at = places[photo]
+        if (l.photo != null && l.sender != null && at != null) photos.offer(photo, { photos.open(l.photo) }) { pass(id, true, photoLine(id, at, photo)) }
+    }
+    @Suppress("DEPRECATION")
+    private fun picture(n: Notification): Bitmap? = n.extras.getParcelable(Notification.EXTRA_PICTURE)
+        ?: n.extras.getParcelable<Icon>(Notification.EXTRA_PICTURE_ICON)?.loadDrawable(context)?.toBitmap()
 
     fun removed(sbn: StatusBarNotification) {
         if (sbn.key == maps) {
@@ -94,13 +123,13 @@ class Messages(private val context: Context, private val settings: SharedPrefere
             return
         }
         val id = number(sbn.key)
-        waiting.remove(id)
+        waiting.removeAll { it.id == id }
         content.remove(sbn.key)
         if (keys.remove(id) != null) send(Protocol.line("notify-", "id" to id))
         // waysByChat bleibt: Antworten geht meist auch noch, wenn die Mitteilung schon weg ist
     }
 
-    fun flush() { waiting.values.forEach(send); waiting.clear() }
+    fun flush() { waiting.forEach { send(it.line) }; waiting.clear() }
 
     fun dismiss(id: Long) { keys[id]?.let { NotificationWatcher.current?.cancelNotification(it) } }
 
@@ -141,8 +170,9 @@ class Messages(private val context: Context, private val settings: SharedPrefere
             @Suppress("DEPRECATION")
             val raw = n.extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
             return Notification.MessagingStyle.Message.getMessagesFromBundleArray(raw).map {
-                val text = Protocol.watchText(it.text).ifEmpty { "(Emoji, Bild oder Sprachnachricht)" }
-                Line(it.timestamp, it.senderPerson?.let { p -> Protocol.watchName(p.name) }, text)
+                val photo = it.dataUri?.takeIf { _ -> it.dataMimeType?.startsWith("image/") == true }
+                val text = Protocol.watchText(it.text).ifEmpty { if (photo != null) "Foto" else "(Emoji, Bild oder Sprachnachricht)" }
+                Line(it.timestamp, it.senderPerson?.let { p -> Protocol.watchName(p.name) }, text, photo)
             }
         }
     }

@@ -111,10 +111,13 @@ lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font, uin
 }
 
 // ---------- Überlagerungen (Nachricht, Antworten, Anruf, WLAN ...) ----------
+static lv_obj_t *chatOverlay = nullptr, *messageOverlay = nullptr, *photoOverlay = nullptr;     // gleich overlay, wenn gerade das offen ist
+static bool photoBack();
 bool overlayLocked = false;                       // Wischen schliesst sie nicht (Anruf, Tastatur, Aufnahme, Update)
 void closeOverlay()
 {
     overlayLocked = false;
+    chatOverlay = messageOverlay = photoOverlay = nullptr;
     if (overlay) { lv_obj_del_async(overlay); overlay = nullptr; }
 }
 lv_obj_t *openOverlay(const char *title)
@@ -202,6 +205,7 @@ static void onGesture(lv_event_t *)
     if (!overlay && toolVisible() && tool->swipe && tool->swipe(dir)) { lv_indev_wait_release(touch); return; }
     if (overlay) {
         if (overlayLocked || (dir != LV_DIR_BOTTOM && dir != LV_DIR_RIGHT)) return;
+        if (dir == LV_DIR_RIGHT && photoBack()) { lv_indev_wait_release(touch); return; }
         closeOverlay();
         if (dir == LV_DIR_BOTTOM) showPage(T_CLOCK, 0, -502);
     } else if (dir == LV_DIR_BOTTOM && current != T_CLOCK) showPage(T_CLOCK, 0, -502);
@@ -274,7 +278,6 @@ void askText(const char *title, TextDone done, const char *initial)
 
 // ---------- Nachrichten ----------
 static uint32_t openId, openChat = 0;                       // openChat: Chat.uid oder 0
-static lv_obj_t *chatOverlay = nullptr;
 static const char *APP_NAMES[APP_COUNT] = { "WhatsApp", "Signal" };
 static const uint32_t APP_COLORS[APP_COUNT] = { 0x1E7F3C, 0x2C5FD0 };
 static void showChat(uint32_t uid);
@@ -356,6 +359,19 @@ static lv_obj_t *entry(lv_obj_t *parent, const String &title, const String &text
     if (unread) lv_obj_align(box(b, 14, 14, 7, 0x2F9BFF, 0, 0), LV_ALIGN_TOP_RIGHT, 0, 5);
     return b;
 }
+static void onPhoto(lv_event_t *e)
+{
+    lv_obj_t *o = openOverlay("Foto");
+    photoOverlay = overlay;
+    photoShow(o, (uint32_t)(uintptr_t)lv_event_get_user_data(e));
+    button(o, "Zurück", [](lv_event_t *) { photoBack(); }, nullptr, 320);
+}
+static void photoButtons(lv_obj_t *parent, const std::vector<uint32_t> &photos, int w)
+{
+    for (size_t i = 0; i < photos.size(); i++)
+        button(parent, (LV_SYMBOL_IMAGE + String(photos.size() > 1 ? " Foto " + String((int)i + 1) : String(" Foto")) + " ansehen").c_str(),
+               onPhoto, (void *)(uintptr_t)photos[i], w, 0x1F5FAF);
+}
 static void showChat(uint32_t uid)
 {
     Chat *c = findChat(uid);
@@ -391,6 +407,7 @@ static void showChat(uint32_t uid)
         lv_obj_t *t = label(b, m.text.c_str());
         lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(t, 272);
+        photoButtons(b, m.photos, 272);
         char when[8];
         struct tm tmv;
         localtime_r(&m.at, &tmv);
@@ -417,6 +434,8 @@ static void showMessage(const Message &m)
     lv_obj_t *o = openOverlay(m.src.length() ? m.src.c_str() : "Nachricht");
     wrapped(o, m.title.c_str(), &font_de_28);
     wrapped(o, m.body.c_str());
+    messageOverlay = overlay;
+    photoButtons(o, m.photos, 320);
     button(o, "Antworten", onReplyMenu, nullptr, 320, 0x1F5FAF);
     button(o, "Auf Handy löschen", onDismiss, nullptr, 320, 0x6B1F1F);
     button(o, "Schliessen", onClose, nullptr, 320);
@@ -490,6 +509,21 @@ void uiMessagesChanged()                                         // Liste: ander
     lv_obj_scroll_to_y(msgList, scroll, LV_ANIM_OFF);
 }
 void uiChatChanged(uint32_t uid) { if (overlay && overlay == chatOverlay && openChat == uid) showChat(uid); }
+static bool photoBack()                                          // vom Foto zurück zu seiner Nachricht
+{
+    if (!overlay || overlay != photoOverlay) return false;
+    if (openChat) { showChat(openChat); return true; }
+    for (const Message &m : state.messages) if (m.id == openId) { showMessage(m); return true; }
+    closeOverlay();                                               // inzwischen am Handy gelöscht
+    return true;
+}
+void uiPhotoAdded(uint32_t id)
+{
+    if (!overlay) return;
+    if (overlay == chatOverlay) return showChat(openChat);
+    if (overlay == messageOverlay && openId == id && !openChat)
+        for (const Message &m : state.messages) if (m.id == id) return showMessage(m);
+}
 void uiNewMessage()
 {
     vibrate(VIB_MESSAGE);
@@ -1629,6 +1663,7 @@ static void tick(lv_timer_t *)
     updatePairing();
     updateTopBar();
     updateMusic();
+    photoTick();
     int timeout = settings.saver ? min(settings.timeout, 10) : settings.timeout;
     if (backgroundBusy()) uiWake();
     if (otaOverlay) {                                       // Update-Modus: wach bleiben

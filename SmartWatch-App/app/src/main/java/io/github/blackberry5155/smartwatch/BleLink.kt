@@ -428,6 +428,17 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         if (answer != "DONE") error(answer.removePrefix("ERR "))
     }
 
+    /** Ein Foto aus einer Nachricht, das an der Uhr gerade offen ist. Gegenstück: photo.cpp */
+    suspend fun photo(id: Long, jpeg: ByteArray) = transfer("Foto") {
+        orStop {
+            command("PIC $id ${jpeg.size}")
+            expect("OK 0", 15)
+            push(jpeg) {}
+            command("END")
+            expect("DONE", 15)
+        }
+    }
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, state: Int) {
             if (g !== gatt) return
