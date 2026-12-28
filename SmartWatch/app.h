@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.15.1";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.15.2";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine {
@@ -128,6 +128,7 @@ bool photoData(const uint8_t *data, size_t length);
 void photoPoll();
 bool photoBusy();
 bool webBusy();                               // der Browser lädt gerade (webload.cpp)
+bool webOffline();                            // true = keine Verbindung mehr offen; sonst schliesst der Browser sie jetzt
 bool drawSaving();                            // eine Zeichnung wird gerade gespeichert (draw.cpp)
 void photoPhoneSays(uint32_t id, const String &text);    // das Handy kann es nicht schicken
 
@@ -191,7 +192,9 @@ void contactsFinish(const String &phoneRevision, size_t count);
 // Netzwerk und Dateien (net.cpp)
 void netBegin();
 void netPoll();
-void netEnable(bool on);
+void netEnable(bool on, bool force = false);  // aus erst, wenn Browser und Karte ihre Verbindungen geschlossen haben: weiter aufrufen, bis !netOn()
+bool netOn();
+bool netLeaving();                            // soll ausgehen: nichts Neues mehr verbinden
 bool filesActive();
 
 // Update über Bluetooth (ota.cpp)
@@ -311,6 +314,7 @@ static const int MAP_W = 410, MAP_H = 360, MAP_Y = 142;
 void mapBegin(lv_obj_t *image);
 bool mapShown();
 bool mapLoading();
+bool mapOffline();                            // true = keine Verbindung mehr offen; sonst schliesst die Karte sie, siehe netLeaving()
 unsigned mapStackFree();
 
 // Oberfläche (ui.cpp)

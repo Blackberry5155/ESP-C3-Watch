@@ -6,6 +6,7 @@
 #include <FS.h>
 #include <esp_heap_caps.h>
 #include <mbedtls/platform.h>
+#include <atomic>
 #include "app.h"
 
 static Preferences prefs;
@@ -31,12 +32,25 @@ void netBegin()                                   // eingeschaltet wird erst bei
     prefs.begin("wifi");
 }
 
-static bool enabled = false;
-void netEnable(bool on)
+static std::atomic<bool> enabled{ false }, leaving{ false };
+bool netOn() { return enabled; }
+bool netLeaving() { return leaving; }
+// Mit dem WLAN verschwindet auch seine Schnittstelle. Eine offene Verbindung mit ungelesenen Daten zeigt danach ins Leere,
+// und die Uhr startet neu, sobald jemand sie schliesst. Darum zuerst alle schliessen. Nur mit gesperrter Anzeige aufrufen
+void netEnable(bool on, bool force)
 {
+    leaving = enabled && !on;
     if (on == enabled) return;
-    enabled = on;
-    if (!on) { filesStop(); WiFi.disconnect(true); WiFi.mode(WIFI_OFF); return; }
+    if (!on) {
+        filesStop();
+        const bool web = webOffline(), map = mapOffline();
+        if (!(web && map) && !force) return;
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        enabled = leaving = false;
+        return;
+    }
+    enabled = true;
     WiFi.mode(WIFI_STA);
     String ssid = prefs.getString("ssid"), pass = prefs.getString("pass");
     if (ssid.length()) WiFi.begin(ssid.c_str(), pass.c_str());
@@ -74,7 +88,7 @@ void netConnect(const String &ssid, const String &pass)
 }
 
 bool netKnown() { return prefs.getString("ssid").length(); }
-bool netConnected() { return WiFi.status() == WL_CONNECTED; }
+bool netConnected() { return !leaving && WiFi.status() == WL_CONNECTED; }
 
 String netStatus()
 {

@@ -57,7 +57,8 @@ struct Peer {
 };
 static Peer peers[3];
 static const uint32_t KEEP = 20000;
-static void hangUp() { for (Peer &p : peers) p.hangUp(); }
+static std::atomic<bool> lines{ false };          // vielleicht ist eine offen
+static void hangUp() { for (Peer &p : peers) p.hangUp(); lines = false; }
 // Was eine Seite aus dem Internet auslöst, darf nicht an Router, Drucker und Kameras zu Hause gehen
 static bool pageLocal = false;                    // die offene Seite kommt selbst von dort
 static bool homeAddress(const IPAddress &ip)
@@ -78,6 +79,7 @@ static void explain(WebLoad &job, const char *what, int code)
 static const char *dial(WebLoad &job, Peer &peer, const WebUrl &u, bool guard)      // nullptr = verbunden
 {
     peer.hangUp();
+    lines = true;
     job.step = "Suche die Website...";
     IPAddress ip;
     bool found = false;
@@ -340,7 +342,7 @@ static void run(WebLoad &job)
 }
 static std::atomic<bool> busy{ false };
 bool webBusy() { return busy; }
-static std::atomic<bool> drop{ false };
+static std::atomic<bool> drop{ false }, part{ false };
 // Ein einziger Task, der auf Aufträge wartet. Sein Stapel liegt im PSRAM: intern ist nach der ersten sicheren
 // Verbindung oft kein so grosses Stück mehr frei. Er darf darum nie selbst in den Flash schreiben.
 // JavaScript braucht viel davon: Jeder verschachtelte Aufruf einer Seite liegt darauf.
@@ -351,6 +353,7 @@ static void loadTask(void *)
 {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (part.exchange(false)) hangUp();
         if (drop.exchange(false)) { hangUp(); jsClose(); }
         WebLoad *job = queued.exchange(nullptr);
         if (!job) continue;
@@ -366,6 +369,14 @@ void webHangUp()                                  // im Task, dort gehört alles
     if (!loader) return;
     drop = true;
     xTaskNotifyGive(loader);
+}
+bool webOffline()                                 // die offene Seite bleibt. Nur mit gesperrter Anzeige aufrufen, wie webStart()
+{
+    if (busy) return false;
+    if (!lines) return true;
+    part = true;
+    xTaskNotifyGive(loader);
+    return false;
 }
 static bool ready()
 {

@@ -16,7 +16,7 @@ static Slot slots[12];                            // sichtbar sind höchstens 9
 static lv_color_t *frame[2];
 static lv_img_dsc_t img[2];
 static lv_obj_t *target;
-static volatile bool shown = false, loading = false;
+static volatile bool shown = false, loading = false, online = false;
 static TaskHandle_t task;
 static NetworkClientSecure tls;
 static HTTPClient http;
@@ -24,6 +24,16 @@ static uint32_t useCounter = 0, retryAt = 0;
 
 bool mapShown() { return shown; }
 bool mapLoading() { return loading; }
+bool mapOffline() { return !online; }
+static void hangUp() { if (online) { tls.stop(); online = false; } }          // gibt auch rund 45 KB frei
+static bool mayLoad()                             // mit gesperrter Anzeige: Dazwischen darf das WLAN nicht ausgehen
+{
+    lvgl_port_lock(-1);
+    const bool ok = netConnected();
+    if (ok) online = true;
+    lvgl_port_unlock();
+    return ok;
+}
 unsigned mapStackFree() { return task ? uxTaskGetStackHighWaterMark(task) : 0; }
 
 static String tilePath(int z, int x, int y) { return "/karten/" + String(z) + "/" + String(x) + "/" + String(y) + ".png"; }
@@ -127,9 +137,10 @@ static void mapTask(void *)
         lvgl_port_unlock();
         if (!visible) {
             loading = false;
-            if (tls.connected()) tls.stop();                     // Speicher freigeben
+            hangUp();
             continue;
         }
+        if (netLeaving()) hangUp();
         double n = (double)TILE * (1 << z), r = lat * M_PI / 180;
         int left = (int)((lon + 180) / 360 * n) - MAP_W / 2;
         int top = (int)((1 - asinh(tan(r)) / M_PI) / 2 * n) - MAP_H / 2;
@@ -137,7 +148,7 @@ static void mapTask(void *)
         bool canLoad = netConnected() && aiPhase() != AI_WAITING && (int32_t)(millis() - retryAt) >= 0;
         if (!moved && !redraw && (complete || !canLoad)) {
             loading = false;
-            if (millis() - lastLoad > 5000 && tls.connected()) tls.stop();   // rund 45 KB freigeben
+            if (millis() - lastLoad > 5000) hangUp();
             continue;
         }
 
@@ -172,7 +183,7 @@ static void mapTask(void *)
             lvgl_port_unlock();
         }
         loading = !complete && canLoad;
-        if (loading) {
+        if (loading && mayLoad()) {
             if (download(z, missX, missY)) redraw = true;
             else retryAt = millis() + 10000;
             lastLoad = millis();

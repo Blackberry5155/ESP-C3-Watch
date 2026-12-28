@@ -229,7 +229,8 @@ void sleepNow(void (*screenPower)(bool))
     playerEnd();                                  // vor der SD-Karte
     step = 3;
     wantVibration = settings.vibration;
-    netEnable(false);
+    for (const uint32_t start = millis(); netEnable(false), netOn() && millis() - start < 1000;) delay(10);
+    netEnable(false, true);
     step = 4;
     bleGoodbye();                                 // das Handy soll es sofort merken
     step = 5;
