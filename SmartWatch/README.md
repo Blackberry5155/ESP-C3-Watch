@@ -81,16 +81,20 @@ Ab Firmware 2.13.0, unter **Mehr → Browser** oder als eigene App (in der Handy
 - **Lesen:** Der Artikel steht zuoberst, Menüs und Fusszeile darunter. Blaue Wörter sind Verweise. Bilder lädt die Uhr erst beim Antippen, und nur JPG und PNG. Lange Seiten kommen in Teilen, **Weiterlesen** zeigt den nächsten.
 - **Leiste unten:** zurück, neu laden oder abbrechen, suchen, Menü. Nach rechts wischen geht auch zurück.
 - **Grosse Schrift:** im Menü ein- und ausschalten, die Uhr merkt es sich (ab Firmware 2.14.0).
+- **JavaScript** (ab Firmware 2.15.0): Die Uhr zeigt zuerst die Seite, wie sie im Netz liegt, und tauscht sie aus, sobald die Skripte durch sind. Solange steht unten **Lade...**; der Knopf mit dem Kreuz bricht ab. Knöpfe, Eingabefelder und Auswahllisten der Seite lassen sich antippen. Ohne geht es schneller: im Menü **JavaScript: an** antippen.
 - **Favoriten:** im Menü hinzufügen oder entfernen, bis zu 12. Sie bleiben auf der Uhr gespeichert, der Verlauf nur bis zum Neustart.
 
 Was er nicht kann:
-- **JavaScript:** Seiten, die ohne nichts anzeigen, bleiben leer. Dazu gehören viele Apps im Netz, Videos und Karten.
-- **Anmelden:** keine Passwörter und keine Cookies.
+- **Grosse Seiten mit JavaScript:** Speicher und Tempo der Uhr reichen für kleine und mittlere Seiten. Bei sehr grossen (soziale Netzwerke, Karten, Büroprogramme) hört die Uhr nach einer Weile auf und zeigt, was ohne Skripte da ist.
+- **Videos, Zeichenflächen (Canvas), Spiele** und Seiten, die sich von selbst laufend ändern: Nach dem Laden ändert sich die Seite nur, wenn du etwas antippst.
+- **Anmelden:** keine Passwörter. Cookies gelten nur, solange die Seite offen ist, und gehen nicht an die Website.
 - **Aussehen:** Er zeigt Text und Verweise untereinander, nicht das Layout der Seite.
 - **Schrift:** nur lateinische Buchstaben, keine Emojis.
 - Von sehr langen Seiten zeigt er nur den Anfang.
 
 Verbindungen sind verschlüsselt und die Uhr prüft das Zertifikat der Website, aber nicht, ob es abgelaufen ist. Bei Seiten ohne Verschlüsselung steht oben **Nicht verschlüsselt**; Eingaben von einer verschlüsselten Seite schickt sie nie unverschlüsselt weiter.
+
+Skripte einer Website laufen abgeschottet: Sie kommen weder an Nachrichten, Dateien und Einstellungen der Uhr noch an Geräte in deinem WLAN. Schliesst du den Browser oder öffnest eine andere Seite, ist alles davon weg.
 
 Klappt eine Seite nicht, sagt die Uhr, woran es liegt (ab Firmware 2.14.0):
 

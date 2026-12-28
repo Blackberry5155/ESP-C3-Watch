@@ -159,7 +159,7 @@ void WebReader::parseHead()
 {
     status = 0;
     length = -1;
-    type.clear(); location.clear(); encoding.clear();
+    type.clear(); location.clear(); encoding.clear(); lines.clear();
     bool chunked = false;
     if (head.size() > 12 && starts(head, "HTTP/1.")) status = atoi(head.c_str() + 9);
     if (status < 100 || status > 599) { bad = true; return; }
@@ -171,6 +171,7 @@ void WebReader::parseHead()
         const size_t colon = line.find(':');
         if (colon == string::npos) continue;
         const string name = lower(line.substr(0, colon)), value = trimmed(line.substr(colon + 1));
+        if (wanted && lines.size() < 16000) lines += name + ": " + value + "\n";
         if (name == "content-type") type = lower(value);
         else if (name == "location") location = value;
         else if (name == "content-encoding") encoding = lower(value);
@@ -241,7 +242,8 @@ static void put(string &out, uint32_t c)
 {
     if (c < 0x80) out += (char)c;
     else if (c < 0x800) { out += (char)(0xC0 | c >> 6); out += (char)(0x80 | (c & 63)); }
-    else { out += (char)(0xE0 | c >> 12); out += (char)(0x80 | (c >> 6 & 63)); out += (char)(0x80 | (c & 63)); }
+    else if (c < 0x10000) { out += (char)(0xE0 | c >> 12); out += (char)(0x80 | (c >> 6 & 63)); out += (char)(0x80 | (c & 63)); }
+    else { out += (char)(0xF0 | c >> 18); out += (char)(0x80 | (c >> 12 & 63)); out += (char)(0x80 | (c >> 6 & 63)); out += (char)(0x80 | (c & 63)); }
 }
 static uint32_t next(const char *d, size_t n, size_t &i, bool old)         // old: Windows-1252 statt UTF-8
 {
@@ -489,6 +491,7 @@ private:
         i = to;
         return true;
     }
+    int number(const Attributes &a) const { const string *s = out.live ? a.find("uhr") : nullptr; return s && !s->empty() ? atoi(s->c_str()) : -1; }
     size_t tag(size_t i, string &name, bool &close, Attributes &a);
     void open(const string &name, const Attributes &a, size_t &i);
     void shut(const string &name);
@@ -503,7 +506,7 @@ private:
         string s = label(out.text.substr(start));
         out.text.resize(start);
         begin();
-        if (pressed.form == 0xFFFF) return;       // ohne Formular braucht die Taste JavaScript
+        if (pressed.form == 0xFFFF && pressed.js < 0) return;     // ohne Formular braucht die Taste JavaScript
         submit(pressed, s);
     }
     void submit(const WebField &f, const string &s)
@@ -576,6 +579,17 @@ void Parser::input(const Attributes &a)
 {
     const string type = lower(a.get("type"));
     WebField f = { 0, false, a.get("name"), a.get("value").substr(0, 2000), "" };
+    f.js = number(a);
+    if (f.js >= 0) {                              // aus dem laufenden Dokument: gehört zu keinem Formular der Uhr
+        if (out.fields.size() >= MAX_FIELDS) return;
+        f.form = 0xFFFF;
+        f.shown = true;
+        f.hint = label(a.get("placeholder"));
+        flush();
+        out.fields.push_back(f);
+        block(W_FIELD, out.fields.size() - 1);
+        return;
+    }
     if (type == "button" || type == "reset" || type == "file") return;
     if ((type == "checkbox" || type == "radio") && !a.find("checked")) return;
     if (type == "checkbox" && f.value.empty()) f.value = "on";
@@ -611,7 +625,7 @@ void Parser::open(const string &t, const Attributes &a, size_t &i)
     if (t == "a") {
         shut("a");
         const string to = a.get("href");
-        if (!to.empty() && !webResolve(out.base, to).empty()) link = address(out.links, to);
+        if ((out.live && starts(to, "uhr:")) || (!to.empty() && !webResolve(out.base, to).empty())) link = address(out.links, to);
         linkInk = false;
         spare.clear();
     } else if (t == "br") {
@@ -636,6 +650,8 @@ void Parser::open(const string &t, const Attributes &a, size_t &i)
         flush();
         const string type = lower(a.get("type"));
         pressed = { (uint16_t)(form >= 0 && type != "button" && type != "reset" ? form : 0xFFFF), false, a.get("name"), a.get("value"), "" };
+        pressed.js = number(a);
+        pressed.choice = pressed.js >= 0 ? a.get("wahl") : "";
         inButton = true;
     } else if (t == "textarea") {
         const size_t to = findEnd(i, t);
@@ -717,19 +733,106 @@ void Parser::html()
         out.blocks.insert(out.blocks.begin() + at, { 0, 0, -1, 0, W_RULE, 0 });
     }
 }
+string webUtf8(const char *d, size_t n)
+{
+    string out;
+    out.reserve(n + n / 8 + 16);
+    for (size_t i = 0; i < n; ) { const uint32_t c = ::next(d, n, i, true); if (c) put(out, c); }
+    return out;
+}
+void webTokens(const char *d, size_t n, const std::function<bool(WebToken, const string &, const WebPairs &)> &out)
+{
+    static const char *RAW = " script style noscript iframe textarea title xmp noembed ";
+    static const WebPairs NONE;
+    auto add = [&](string &s, size_t &i, size_t end) {
+        const uint32_t c = d[i] == '&' ? entity(d, end, i) : ::next(d, end, i, false);
+        if (c) put(s, c);
+    };
+    string words, name;
+    WebPairs a;
+    auto flush = [&]() { const bool ok = words.empty() || out(T_TEXT, words, NONE); words.clear(); return ok; };
+    for (size_t i = 0; i < n; ) {
+        const char c = d[i] == '<' && i + 1 < n ? d[i + 1] : 0;
+        const bool close = c == '/' && i + 2 < n && isalpha((uint8_t)d[i + 2]);
+        if (!isalpha((uint8_t)c) && !close && c != '!' && c != '?') { add(words, i, n); continue; }
+        if (!flush()) return;
+        if (c == '!' || c == '?') {
+            const bool real = n - i >= 4 && !memcmp(d + i, "<!--", 4);
+            size_t from = i + (real ? 4 : c == '?' ? 1 : 2), at = from;
+            if (real && at < n && d[at] == '>') { i = at + 1; continue; }
+            while (at < n && !(d[at] == '>' && (!real || (at >= from + 2 && d[at - 1] == '-' && d[at - 2] == '-')))) at++;
+            const bool type = !real && c == '!' && n - i > 9 && !strncasecmp(d + i, "<!doctype", 9);
+            if (!type && !out(T_COMMENT, string(d + from, (real && at < n ? at - 2 : at) - from), NONE)) return;
+            i = std::min(n, at + 1);
+            continue;
+        }
+        i += close ? 2 : 1;
+        name.clear();
+        a.clear();
+        while (i < n && !isspace((uint8_t)d[i]) && d[i] != '>' && d[i] != '/') { if (name.size() < 60) name += d[i]; i++; }
+        name = lower(name);
+        bool single = false;
+        while (i < n && d[i] != '>') {
+            if (isspace((uint8_t)d[i]) || d[i] == '/') { single = d[i] == '/'; i++; continue; }
+            single = false;
+            const size_t from = i++;
+            while (i < n && !isspace((uint8_t)d[i]) && d[i] != '=' && d[i] != '>' && d[i] != '/') i++;
+            const string key = lower(string(d + from, std::min(i - from, (size_t)200)));
+            while (i < n && isspace((uint8_t)d[i])) i++;
+            string value;
+            if (i < n && d[i] == '=') {
+                i++;
+                while (i < n && isspace((uint8_t)d[i])) i++;
+                size_t v = i, end;
+                if (i < n && (d[i] == '"' || d[i] == '\'')) {
+                    const char *q = (const char *)memchr(d + i + 1, d[i], n - i - 1);
+                    v = i + 1;
+                    end = q ? q - d : n;
+                    i = q ? end + 1 : n;
+                } else {
+                    while (i < n && !isspace((uint8_t)d[i]) && d[i] != '>') i++;
+                    end = i;
+                }
+                while (v < end) add(value, v, end);
+            }
+            if (close || a.size() >= 100) continue;
+            bool twice = false;
+            for (const auto &x : a) twice |= x.first == key;
+            if (!twice) a.push_back({ key, value });
+        }
+        i = std::min(n, i + 1);
+        if (!out(close ? T_CLOSE : single ? T_SINGLE : T_OPEN, name, a)) return;
+        if (close || !strstr(RAW, (" " + name + " ").c_str())) continue;
+        size_t to = i;                            // bis </name> ist alles Text
+        for (;; to++) {
+            const char *p = to < n ? (const char *)memchr(d + to, '<', n - to) : nullptr;
+            if (!p) { to = n; break; }
+            to = p - d;
+            if (to + 2 + name.size() <= n && d[to + 1] == '/' && !strncasecmp(d + to + 2, name.c_str(), name.size()) &&
+                (to + 2 + name.size() == n || !isalnum((uint8_t)d[to + 2 + name.size()]))) break;
+        }
+        if (name == "textarea" || name == "title") { while (i < to) add(words, i, to); }
+        else if (to > i && !out(T_TEXT, string(d + i, to - i), NONE)) return;
+        i = to;
+    }
+    flush();
+}
+bool webOld(const char *data, size_t size, const string &type)             // vom Server, sonst aus den ersten Zeilen
+{
+    string charset = type;
+    if (charset.find("charset=") == string::npos) charset = lower(string(data, std::min(size, (size_t)2048)));
+    const size_t at = charset.find("charset=");
+    charset = at == string::npos ? "" : charset.substr(at + 8, 14);
+    while (!charset.empty() && (charset[0] == '"' || charset[0] == '\'')) charset.erase(0, 1);
+    return !charset.compare(0, 9, "iso-8859-") || !charset.compare(0, 11, "windows-125") || !charset.compare(0, 8, "us-ascii");
+}
 void webParse(WebPage &page, const char *data, size_t size, const string &url, const string &type)
 {
     page.base = url;
     page.text.reserve(65536);                     // von Anfang an im grossen Speicher
     page.pool.reserve(32768);
     if (size >= 3 && !memcmp(data, "\xEF\xBB\xBF", 3)) { data += 3; size -= 3; }
-    // Zeichensatz: vom Server, sonst aus den ersten Zeilen
-    string charset = type;
-    if (charset.find("charset=") == string::npos) charset = lower(string(data, std::min(size, (size_t)2048)));
-    const size_t at = charset.find("charset=");
-    charset = at == string::npos ? "" : charset.substr(at + 8, 14);
-    while (!charset.empty() && (charset[0] == '"' || charset[0] == '\'')) charset.erase(0, 1);
-    const bool old = !charset.compare(0, 9, "iso-8859-") || !charset.compare(0, 11, "windows-125") || !charset.compare(0, 8, "us-ascii");
+    const bool old = webOld(data, size, type);
     const bool plain = type.find("html") == string::npos && type.find("xml") == string::npos && !type.empty();
     Parser p(page, data, size, old);
     if (plain) p.plain(); else p.html();

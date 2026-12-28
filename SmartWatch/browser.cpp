@@ -19,14 +19,19 @@ static enum Screen { HOME, PAGE, TROUBLE } screen = HOME;
 static string troubleText, troubleUrl, troubleDetail;
 static bool troubleWifi, troublePlain;            // WLAN wählen oder unverschlüsselt versuchen anbieten
 
-enum Going { FORWARD, BACK, AGAIN };
+enum Going { FORWARD, BACK, AGAIN, ACT };             // ACT: etwas in der offenen Seite tun, JavaScript entscheidet, was daraus wird
 static WebLoad *waiting = nullptr, *running = nullptr;            // noch nicht begonnen / im Netz
 static Going going;
+static int fieldAsked = -1;                       // gerade offenes Eingabefeld
+static unsigned fieldPage;
 static unsigned ticket = 0, pictureTicket = 0, pageNumber = 0;
 static uint32_t askedAt;
 static bool active = false, rebuild = false;
 static lv_obj_t *scroller, *view, *note, *reloadLabel, *pictureNote;
 static int backTo = 0;                            // so weit war die Seite gescrollt
+static bool early = false;                        // gezeigt ist die Seite ohne JavaScript, die richtige kommt gleich
+static int anchor = -1;                           // diese Stelle von view soll oben stehen
+static struct { size_t part; int scroll, landed; } wanted;        // Zurück: wo man war, falls die Seite ohne JavaScript noch kürzer ist
 
 static string host(const string &url) { WebUrl u; return webSplit(url, u) ? !u.host.compare(0, 4, "www.") ? u.host.substr(4) : u.host : url; }
 
@@ -35,6 +40,7 @@ struct Favorite { string url, title; };
 static std::vector<Favorite> favorites;
 static int engine = 0;
 static bool large = false;                        // grosse Schrift
+static bool scripts = true;                       // JavaScript
 static const struct { const char *name, *url; } ENGINES[] = {
     { "DuckDuckGo", "https://lite.duckduckgo.com/lite/?q=" }, { "Wikipedia", "https://de.wikipedia.org/w/index.php?search=" } };
 static Preferences prefs;
@@ -46,6 +52,7 @@ static void favoritesLoad()
     prefs.begin("browser");
     engine = prefs.getString("suche", "0") == "1";
     large = prefs.getString("schrift", "0") == "1";
+    scripts = prefs.getString("js", "1") == "1";
     const string all = prefs.getString("favoriten", "https://de.wikipedia.org/\tWikipedia\nhttps://www.tagesschau.de/\tTagesschau\n").c_str();
     for (size_t at = 0; at < all.size();) {
         const size_t end = min(all.size(), all.find('\n', at)), tab = all.find('\t', at);
@@ -245,6 +252,8 @@ static void load(const string &url, Going how, const string &body = "", bool ima
     waiting->url = url;
     waiting->body = body;
     waiting->image = image;
+    waiting->script = scripts;
+    early = false;
     waiting->ticket = ++ticket;
     going = how;
     askedAt = millis();
@@ -255,9 +264,21 @@ static void stop()
     waiting = nullptr;
     if (running) running->cancel = true;
     ticket++;
+    early = false;
     if (screen == TROUBLE && troubleText.empty()) { troubleText = "Abgebrochen."; rebuild = true; }
 }
 static bool loading() { return waiting || (running && running->ticket == ticket); }
+// In der laufenden Seite etwas antippen (0), eintippen (1) oder auswählen (2)
+static void act(int what, int kind, const string &typed = "")
+{
+    if (loading() || !shown || what < 0 || visits.empty()) return;             // eins nach dem anderen, danach stimmen die Nummern nicht mehr
+    load(visits.back().url, ACT);
+    if (!waiting) return;
+    waiting->act = what;
+    waiting->actKind = kind;
+    waiting->typed = typed;
+    waiting->live = shown->live;
+}
 static void remember()                            // wo man auf der offenen Seite war
 {
     if (screen == PAGE && scroller && !visits.empty()) visits.back().scroll = lv_obj_get_scroll_y(scroller);
@@ -292,38 +313,117 @@ static void showPicture(const char *title)        // das Bild selbst kommt mit p
         if (loading() && ticket == pictureTicket) stop();         // geschlossen, bevor das Bild da war
     }, LV_EVENT_DELETE, nullptr);
 }
+static string plainBlock(const WebPage &p, size_t i)              // Text ohne die Nummern der Verweise
+{
+    const WebBlock &b = p.blocks[i];
+    string s;
+    for (uint32_t k = b.start; k < b.end; k++) if (p.text[k] == LINK_ON) k += 3; else if (p.text[k] != LINK_OFF) s += p.text[k];
+    return s;
+}
+static int blockLike(const WebPage &old, size_t i)                // wo steht dieser Absatz jetzt? -1 = nirgends
+{
+    const string s = plainBlock(old, i);
+    const int n = shown->blocks.size();
+    if (s.size() < 3) return -1;
+    for (int d = 0; d < n; d++) for (const int k : { (int)i - d, (int)i + d })
+        if (k >= 0 && k < n && shown->blocks[k].kind == old.blocks[i].kind && plainBlock(*shown, k) == s) return k;
+    return -1;
+}
+// Die Seite austauschen, ohne dass der Text unter dem Finger wegspringt
+static void swapPage(WebPage *page)
+{
+    remember();
+    WebPage *old = shown;
+    Visit &v = visits.back();
+    const bool back = early && going == BACK && screen == PAGE && v.scroll == wanted.landed;          // seit dem Zurück hat niemand gescrollt
+    const int top = v.scroll - (view ? lv_obj_get_y(view) : 0);
+    uint32_t block = 0;
+    int row = 0, offset = 0;
+    shown = page;
+    bool found = false;
+    if (!back && top > 0) for (size_t i = 0; i < lines.size() && !found; i++) {
+        const Line &l = lines[i];
+        if (l.y + l.h <= top || (i && !l.head && l.y > top)) continue;
+        const int to = blockLike(*old, l.block);
+        if (to < 0) continue;
+        found = true;
+        block = to;
+        offset = top - l.y;
+        for (size_t k = i; k && lines[k - 1].block == l.block; k--) row++;
+    }
+    if (back) { v.scroll = wanted.scroll; v.part = wanted.part; }
+    const size_t last = v.part;
+    parts = { { 0, 0 } };
+    size_t part = 0;
+    do layout(part); while (more && (found ? lines.empty() || lines.back().block < block : part < last) && ++part);
+    v.part = part;
+    backTo = v.scroll;
+    if (found) for (size_t i = 0; i < lines.size(); i++) if (lines[i].block == block) {
+        while (row && i + 1 < lines.size() && lines[i + 1].block == block) { i++; row--; }
+        anchor = max(0, lines[i].y + offset);
+        break;
+    }
+    // Wer gerade etwas eintippt, soll im selben Feld weiterschreiben
+    if (fieldPage == pageNumber && fieldAsked >= 0 && fieldAsked < (int)old->fields.size()) {
+        const WebField f = old->fields[fieldAsked];
+        fieldAsked = -1;
+        for (size_t i = 0; i < shown->fields.size() && fieldAsked < 0; i++) if (shown->fields[i].name == f.name && shown->fields[i].hint == f.hint) fieldAsked = i;
+        fieldPage++;
+    }
+    pageNumber++;
+    delete old;
+}
 void webArrived(WebLoad *job)
 {
-    running = nullptr;
+    if (!job->early) running = nullptr;
     if (job->ticket != ticket || job->cancel || !active) { delete job; return; }
     if (job->image) {
         if (!job->error && !pictureNote && !overlay && uiBrowserVisible()) { showPicture("Bild"); button(overlay, "Zurück", onClose, nullptr, 320); }        // die Adresse war ein Bild
         if (job->error) trouble(job->url, job->error, false, false, job->detail);
         else if (pictureNote) { pictureData(job->data, job->size); job->data = nullptr; }
-    } else if (job->error) trouble(job->url, job->error, false, job->unreachable && !job->url.compare(0, 8, "https://") && job->body.empty(), job->detail);
+    } else if (job->gone && shown && !visits.empty()) {
+        if (visits.back().post) uiAlert("Browser", "Diese Seite ist die Antwort auf eine Eingabe und läuft nicht mehr. Geh zurück und schick sie noch einmal ab.");
+        else { remember(); load(visits.back().url, AGAIN); uiAlert("Browser", "Die Seite wird neu geladen. Tippe danach noch einmal."); }
+    } else if (job->error && shown && (job->replaces || going == ACT)) uiAlert("Browser", job->error);
+    else if (!job->error && !job->page) early = false;            // JavaScript hat nichts gebracht, die Seite davor bleibt
+    else if (job->error) trouble(job->url, job->error, false, job->unreachable && !job->url.compare(0, 8, "https://") && job->body.empty(), job->detail);
     else {
-        remember();
-        forgetPage();
-        shown = job->page;
-        pageNumber++;
+        const string title = job->page->title.empty() ? host(job->url) : job->page->title, notice = job->page->notice;
+        const auto path = [](const string &s) { return s.substr(0, s.find('?')); };
+        const bool acted = going == ACT && shown && job->page->live && job->page->live == shown->live;
+        if (shown && !visits.empty() && (job->replaces || acted) && path(visits.back().url) == path(job->url)) {
+            swapPage(job->page);
+            if (job->replaces) visits.back().post = !job->body.empty();
+            visits.back().url = job->url;
+            visits.back().title = title;
+        } else {
+            remember();
+            forgetPage();
+            shown = job->page;
+            pageNumber++;
+            const Visit now = { job->url, title, !job->body.empty(), 0, 0 };
+            if (visits.empty() || (!job->replaces && (going == FORWARD || going == ACT))) {
+                if (visits.size() >= MAX_VISITS) visits.erase(visits.begin());
+                visits.push_back(now);
+            } else if (job->replaces) visits.back() = now;
+            else { visits.back().url = now.url; visits.back().title = title; }
+            parts = { { 0, 0 } };
+            wanted = { visits.back().part, visits.back().scroll, -1 };
+            size_t part = 0;
+            do layout(part); while (part < visits.back().part && more && ++part);       // Zurück: wieder an dieselbe Stelle
+            visits.back().part = part;
+            backTo = visits.back().scroll;
+        }
         job->page = nullptr;
-        const string title = shown->title.empty() ? host(job->url) : shown->title;
-        const Visit now = { job->url, title, !job->body.empty(), 0, 0 };
-        if (going == FORWARD || visits.empty()) {
-            if (visits.size() >= MAX_VISITS) visits.erase(visits.begin());
-            visits.push_back(now);
-        } else { visits.back().url = now.url; visits.back().title = title; }
-        parts = { { 0, 0 } };
-        size_t part = 0;
-        do layout(part); while (part < visits.back().part && more && ++part);       // Zurück: wieder an dieselbe Stelle
-        visits.back().part = part;
-        backTo = visits.back().scroll;
+        early = job->early;
+        if (!notice.empty()) uiAlert("Meldung der Seite", notice.c_str());
         // Hinweise, was fehlt
         const char *hint = job->status == 401 ? "Diese Seite verlangt eine Anmeldung. Das geht auf der Uhr nicht."
                          : job->status == 403 || job->status == 429 || job->status == 503 ? "Die Website lässt die Uhr gerade nicht hinein."
                          : job->status == 404 || job->status == 410 ? "Diese Seite gibt es nicht."
                          : job->status >= 400 ? "Die Website meldet einen Fehler."
-                         : shown->letters < 40 && shown->submits.empty() && shown->images.empty() ? "Auf dieser Seite steht fast kein Text. Wahrscheinlich braucht sie JavaScript, das kann die Uhr nicht."
+                         : shown->letters < 40 && shown->submits.empty() && shown->images.empty() ? scripts ? "Auf dieser Seite steht fast kein Text. Vielleicht ist sie zu gross für die Uhr."
+                                                                                                                 : "Auf dieser Seite steht fast kein Text. Wahrscheinlich braucht sie JavaScript. Du kannst es im Menü einschalten."
                          : shown->missing * 4 > shown->letters ? "Die Schrift dieser Seite kennt die Uhr nicht." : "";
         troubleText = hint;
         screen = PAGE;
@@ -333,7 +433,11 @@ void webArrived(WebLoad *job)
 }
 static bool goBack()                              // false = es gibt keine Seite davor
 {
-    if (loading()) { stop(); return true; }
+    if (loading()) {
+        const bool there = early && screen == PAGE;
+        stop();
+        if (!there) return true;
+    }
     if (screen == HOME) return false;
     if (screen == TROUBLE) { screen = shown ? PAGE : HOME; backTo = shown ? visits.back().scroll : 0; troubleText = ""; rebuild = true; return true; }
     if (visits.size() < 2) { remember(); screen = HOME; rebuild = true; return true; }
@@ -365,10 +469,9 @@ static void onTyped(const String &s)
 static void askAddress(lv_event_t *) { askText("Suche oder Adresse", onTyped); }
 
 // ---------- Antippen ----------
-static int fieldAsked;
-static unsigned fieldPage;
 static void sendForm(int form, int submit)
 {
+    if (form < 0 || form >= (int)shown->forms.size()) return;
     if (shown->forms[form].login) { uiAlert("Anmelden", "Mit einem Passwort anmelden geht auf der Uhr nicht."); return; }
     string body;
     const string url = webSubmit(*shown, form, submit, body);
@@ -379,10 +482,13 @@ static void sendForm(int form, int submit)
 }
 static void onField(const String &s)
 {
-    if (!shown || fieldPage != pageNumber) return;           // inzwischen ist eine andere Seite da
+    if (!shown || fieldPage != pageNumber || fieldAsked < 0) return;             // inzwischen ist eine andere Seite da
     WebField &f = shown->fields[fieldAsked];
+    if (f.js >= 0 && loading()) return;
     f.value = s.c_str();
     if (view) lv_obj_invalidate(view);
+    if (f.js >= 0) { act(f.js, 1, f.value); return; }
+    if (early) stop();                            // die Eingabe gehört zu dieser Seite, eine neue würde sie verlieren
     int count = 0;
     for (const WebField &x : shown->fields) count += x.shown && x.form == f.form;
     if (count > 1 || f.value.empty()) return;     // ein einziges Feld, zum Beispiel eine Suche: gleich abschicken
@@ -406,6 +512,42 @@ static void find(int x, int y)                    // was liegt unter dem Finger?
         }
     }
 }
+static void choose(int submit)                    // eine Auswahlliste der Seite
+{
+    static lv_obj_t *roller;
+    static int what;
+    static unsigned page;
+    const WebField &f = shown->submits[submit];
+    what = f.js;
+    page = pageNumber;
+    lv_obj_t *o = openOverlay("Auswahl");
+    roller = lv_roller_create(o);
+    lv_roller_set_options(roller, f.choice.c_str(), LV_ROLLER_MODE_NORMAL);
+    lv_obj_set_width(roller, 340);
+    lv_obj_set_style_text_font(roller, &font_de_20, 0);
+    lv_obj_set_style_text_color(roller, lv_color_hex(GREY), 0);
+    lv_obj_set_style_text_line_space(roller, 22, 0);
+    lv_obj_set_style_bg_color(roller, lv_color_hex(0x1A1A1E), 0);
+    lv_obj_set_style_border_width(roller, 0, 0);
+    lv_obj_set_style_radius(roller, 20, 0);
+    lv_obj_set_style_bg_color(roller, lv_color_hex(BLUE), LV_PART_SELECTED);
+    lv_obj_set_style_text_color(roller, lv_color_white(), LV_PART_SELECTED);
+    lv_roller_set_visible_row_count(roller, 5);
+    const WebBlock *b = nullptr;
+    for (const WebBlock &x : shown->blocks) if (x.kind == W_SUBMIT && x.ref == submit) b = &x;
+    const string now = b ? caption(*b) : "";      // die Taste zeigt, was gewählt ist
+    for (size_t at = 0, i = 0; at <= f.choice.size(); i++) {
+        const size_t end = min(f.choice.size(), f.choice.find('\n', at));
+        if (!now.empty() && !f.choice.compare(at, min(end - at, now.size()), now)) { lv_roller_set_selected(roller, i, LV_ANIM_OFF); break; }
+        at = end + 1;
+    }
+    button(o, "Wählen", [](lv_event_t *) {
+        const string row = std::to_string(lv_roller_get_selected(roller));
+        closeOverlay();
+        if (page == pageNumber) act(what, 2, row);
+    }, nullptr, 320, BLUE);
+    button(o, "Zurück", onClose, nullptr, 320);
+}
 static void onView(lv_event_t *e)
 {
     const lv_event_code_t code = lv_event_get_code(e);
@@ -424,6 +566,8 @@ static void onView(lv_event_t *e)
     touched = { -1, -1 };
     if (rebuild) return;                          // eine neue Seite ist schon da
     static string target;
+    const auto inside = [](int link) { const string to = shown->linkAt(link); return !to.compare(0, 4, "uhr:") ? atoi(to.c_str() + 4) : -1; };
+    if (hit.link >= 0 && inside(hit.link) >= 0) { act(inside(hit.link), 0); return; }
     if (hit.link >= 0) { target = webResolve(shown->base, shown->linkAt(hit.link)); if (!target.empty()) load(target, FORWARD); return; }
     if (hit.line < 0) return;
     const WebBlock &b = shown->blocks[lines[hit.line].block];
@@ -432,15 +576,23 @@ static void onView(lv_event_t *e)
         fieldPage = pageNumber;
         const WebField &f = shown->fields[b.ref];
         askText(f.hint.empty() ? "Eingabe" : fitting(f.hint, 250).c_str(), onField, f.value.c_str());
+    } else if (b.kind == W_SUBMIT && shown->submits[b.ref].js >= 0) {
+        const WebField &f = shown->submits[b.ref];
+        if (f.choice.empty()) act(f.js, 0); else if (!loading()) choose(b.ref);
     } else if (b.kind == W_SUBMIT) {
         sendForm(shown->submits[b.ref].form, b.ref);
     } else if (b.kind == W_IMAGE) {
         const string from = webResolve(shown->base, shown->imageAt(b.ref));
         target = webResolve(shown->base, shown->linkAt(b.link));
         const string name = caption(b);
+        static int inner;
+        static unsigned page;
+        inner = inside(b.link);
+        page = pageNumber;
         showPicture("Bild");
         if (name != "Bild") wrapped(overlay, name.c_str(), &font_de_20, GREY);
-        if (!target.empty()) button(overlay, "Verweis öffnen", [](lv_event_t *) { closeOverlay(); load(target, FORWARD); }, nullptr, 320, BLUE);
+        if (inner >= 0) button(overlay, "Antippen", [](lv_event_t *) { closeOverlay(); if (page == pageNumber) act(inner, 0); }, nullptr, 320, BLUE);
+        else if (!target.empty()) button(overlay, "Verweis öffnen", [](lv_event_t *) { closeOverlay(); load(target, FORWARD); }, nullptr, 320, BLUE);
         button(overlay, "Zurück", onClose, nullptr, 320);
         if (from.empty()) setText(pictureNote, "Dieses Bild kann die Uhr nicht zeigen."); else { load(from, FORWARD, "", true); pictureTicket = ticket; }
     }
@@ -507,6 +659,12 @@ static void onMenu(lv_event_t *)
         lv_label_set_text(lv_obj_get_child(lv_event_get_current_target(e), 0), (String("Suche mit ") + ENGINES[engine].name).c_str());
     }, nullptr, 340);
     button(o, large ? "Normale Schrift" : "Grosse Schrift", [](lv_event_t *) { closeOverlay(); toggleSize(); }, nullptr, 340);
+    button(o, scripts ? "JavaScript: an" : "JavaScript: aus", [](lv_event_t *) {
+        scripts = !scripts;
+        prefs.putString("js", scripts ? "1" : "0");
+        closeOverlay();
+        if (screen == PAGE && !visits.empty() && !visits.back().post) reload();
+    }, nullptr, 340);
     if (!visits.empty()) button(o, "Verlauf löschen", [](lv_event_t *) { stop(); visits.clear(); forgetPage(); screen = HOME; troubleText = ""; rebuild = true; closeOverlay(); }, nullptr, 340);
     button(o, LV_SYMBOL_WIFI " WLAN wählen", [](lv_event_t *) { uiChooseWifi(); }, nullptr, 340);
     button(o, "Beenden", [](lv_event_t *) { closeOverlay(); uiOpenApps(); }, nullptr, 340);
@@ -541,7 +699,8 @@ static void buildHome()
             const size_t i = (size_t)(intptr_t)lv_event_get_user_data(e);
             if (i < favorites.size()) load(favorites[i].url, FORWARD);
         }, (void *)(intptr_t)i);
-    wrapped(scroller, "Zeigt Text, Verweise und Bilder. Seiten, die JavaScript oder eine Anmeldung brauchen, gehen nicht.", &font_de_20, GREY);
+    wrapped(scroller, scripts ? "Zeigt Text, Verweise und Bilder. Mit JavaScript dauert es länger. Anmelden, Videos und sehr grosse Seiten gehen nicht."
+                              : "Zeigt Text, Verweise und Bilder. JavaScript ist aus, du kannst es im Menü einschalten.", &font_de_20, GREY);
 }
 static void buildPage()
 {
@@ -591,8 +750,11 @@ static void build()
     lv_obj_set_style_pad_top(scroller, 4, 0);
     lv_obj_set_style_pad_bottom(scroller, 24, 0);
     lv_obj_update_layout(scroller);
+    if (screen == PAGE && anchor >= 0) backTo = lv_obj_get_y(view) + anchor;
     if (screen == PAGE && backTo) lv_obj_scroll_to_y(scroller, backTo, LV_ANIM_OFF);
+    wanted.landed = lv_obj_get_scroll_y(scroller);
     backTo = 0;
+    anchor = -1;
 }
 static void browserOpen(lv_obj_t *t)
 {
@@ -639,7 +801,7 @@ static void browserTick()
     }
     const bool busy = loading();
     if (busy) {
-        uiWake();                                 // höchstens gut eine Minute
+        if (millis() - askedAt < 120000) uiWake();
         const char *step = running && running->ticket == ticket ? running->step.load() : nullptr;
         String text = !netConnected() ? "WLAN verbindet sich..." : step ? step : "Lade...";
         if (running && running->ticket == ticket && running->got) text = "Lade... " + String((unsigned)(running->got / 1000)) + " KB";

@@ -1,5 +1,6 @@
 // Lesen von Webseiten für den Browser (web.cpp): reiner Text ohne Netz und Anzeige. Alles, was hier hineinkommt, ist fremd.
 #pragma once
+#include <functional>
 #include <string>
 #include <vector>
 #include <stdint.h>
@@ -9,7 +10,8 @@
 enum WebKind : uint8_t { W_TEXT, W_TITLE, W_HEAD, W_ITEM, W_CODE, W_QUOTE, W_RULE, W_IMAGE, W_FIELD, W_SUBMIT };
 static const char LINK_ON = 1, LINK_OFF = 2;
 struct WebBlock { uint32_t start, end; int link; uint16_t ref; WebKind kind; uint8_t indent; };      // ref: Bild, Feld oder Taste
-struct WebField { uint16_t form; bool shown; std::string name, value, hint; };        // shown: zum Ausfüllen
+// shown: zum Ausfüllen; js: Nummer des Elements in der laufenden Seite (webjs.cpp), -1 = die Uhr macht es selbst; choice: Auswahl, je Zeile eine
+struct WebField { uint16_t form; bool shown; std::string name, value, hint; int js = -1; std::string choice = ""; };
 struct WebForm { std::string action; bool post, login; };
 struct WebPage {
     std::string title, base, text, pool;          // pool: alle Adressen am Stück, das schont den Speicher
@@ -19,11 +21,19 @@ struct WebPage {
     std::vector<WebField> fields, submits;
     std::string refresh;                          // die Seite will gleich dorthin
     bool cut = false;                             // zu lang, der Rest fehlt
+    unsigned live = 0;                            // aus einem laufenden Dokument (webjs.cpp): Verweise wie „uhr:5“ und Tasten gehen dorthin
+    std::string notice;                           // das meldet die Seite mit alert()
     uint32_t letters = 0, missing = 0;            // so viele Zeichen kennt die Schrift nicht
     const char *linkAt(int i) const { return i >= 0 && (size_t)i < links.size() ? pool.c_str() + links[i] : ""; }
     const char *imageAt(int i) const { return i >= 0 && (size_t)i < images.size() ? pool.c_str() + images[i] : ""; }
 };
 int webLinkNumber(const char *p);                 // die 3 Zeichen nach LINK_ON
+bool webOld(const char *data, size_t size, const std::string &type);      // Windows-1252 statt UTF-8
+std::string webUtf8(const char *data, size_t size);                       // von Windows-1252
+// Dasselbe HTML als einzelne Teile für das Dokument von webjs.cpp. Text ist UTF-8 und aufgelöst; false = aufhören
+enum WebToken { T_TEXT, T_OPEN, T_SINGLE, T_CLOSE, T_COMMENT };
+typedef std::vector<std::pair<std::string, std::string>> WebPairs;
+void webTokens(const char *data, size_t size, const std::function<bool(WebToken, const std::string &, const WebPairs &)> &out);
 void webParse(WebPage &page, const char *data, size_t size, const std::string &url, const std::string &type);
 
 // Adressen
@@ -45,6 +55,8 @@ public:
     void restart() { head.clear(); state = HEAD; size = 0; bad = done = cut = keep = false; }
     int status = 0;
     std::string type, location, encoding;
+    bool wanted = false;                          // alle Kopfzeilen aufheben, für JavaScript
+    std::string lines;                            // „name: wert\n“
     uint8_t *body = nullptr;
     size_t size = 0;
     long length = -1;                             // -1 = unbekannt

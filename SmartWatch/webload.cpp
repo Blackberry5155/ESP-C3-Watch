@@ -4,13 +4,16 @@
 #include <miniz.h>
 #include "lvgl_v8_port.h"
 #include "app.h"
-#include "webload.h"
+#include "webjs.h"
 
 static const size_t MAX_PACKED = 1000000, MAX_BODY = 2000000, MAX_IMAGE = 3000000;
 static const uint32_t MAX_TIME = 40000, SILENCE = 10000;          // Millisekunden
+const char WEB_AGENT[] = "Mozilla/5.0 (Linux; ESP32-S3) SmartWatch/1.0";
+static uint32_t deadline;                         // dann ist der Auftrag im Netz zu Ende
+static bool over() { return (int32_t)(millis() - deadline) > 0; }
 
 // gzip auspacken. false = kaputt; cut = länger als erlaubt
-static bool unpack(uint8_t *&data, size_t &size, bool &cut)
+bool webUnpack(uint8_t *&data, size_t &size, bool &cut)
 {
     if (size < 18 || data[0] != 0x1F || data[1] != 0x8B || data[2] != 8) return false;
     const uint8_t flags = data[3];
@@ -41,14 +44,28 @@ static bool unpack(uint8_t *&data, size_t &size, bool &cut)
     return true;
 }
 
-// Die letzte Verbindung bleibt kurz offen: Der nächste Verweis auf derselben Website spart so den Aufbau, gut eine Sekunde.
-static NetworkClientSecure secure;
-static NetworkClient plain;
-static WebUrl peer;                               // wohin sie geht; leerer host = nirgends
-static uint32_t usedAt = 0;
+// Die letzten Verbindungen bleiben kurz offen: Der nächste Verweis auf derselben Website spart so den Aufbau, gut eine Sekunde.
+// Skripte kommen oft von einem zweiten und dritten Server.
+struct Peer {
+    NetworkClientSecure secure;
+    NetworkClient plain;
+    WebUrl url;                                   // wohin sie geht; leerer host = nirgends
+    uint32_t usedAt = 0;
+    bool local = false;                           // ein Gerät im eigenen Netz
+    NetworkClient &line() { return url.tls ? (NetworkClient &)secure : plain; }
+    void hangUp() { secure.stop(); plain.stop(); url.host.clear(); }
+};
+static Peer peers[3];
 static const uint32_t KEEP = 20000;
-static NetworkClient &line() { return peer.tls ? (NetworkClient &)secure : plain; }
-static void hangUp() { secure.stop(); plain.stop(); peer.host.clear(); }
+static void hangUp() { for (Peer &p : peers) p.hangUp(); }
+// Was eine Seite aus dem Internet auslöst, darf nicht an Router, Drucker und Kameras zu Hause gehen
+static bool pageLocal = false;                    // die offene Seite kommt selbst von dort
+static bool homeAddress(const IPAddress &ip)
+{
+    if (ip.type() != IPv4) return true;
+    return ip[0] == 0 || ip[0] == 10 || ip[0] == 127 || ip[0] >= 224 || (ip[0] == 100 && (ip[1] & 0xC0) == 64) || (ip[0] == 169 && ip[1] == 254) ||
+           (ip[0] == 172 && (ip[1] & 0xF0) == 16) || (ip[0] == 192 && ip[1] == 168);
+}
 
 static void explain(WebLoad &job, const char *what, int code)
 {
@@ -58,9 +75,9 @@ static void explain(WebLoad &job, const char *what, int code)
     job.detail = text;
     Serial.printf("Browser: %s\n", text);
 }
-static const char *dial(WebLoad &job, const WebUrl &u)            // nullptr = verbunden
+static const char *dial(WebLoad &job, Peer &peer, const WebUrl &u, bool guard)      // nullptr = verbunden
 {
-    hangUp();
+    peer.hangUp();
     job.step = "Suche die Website...";
     IPAddress ip;
     bool found = false;
@@ -76,6 +93,8 @@ static const char *dial(WebLoad &job, const WebUrl &u)            // nullptr = v
         explain(job, "DNS", online);
         return online ? "Diese Adresse findet die Uhr nicht. Ist sie richtig geschrieben?" : "Das WLAN hat gerade kein Internet.";
     }
+    peer.local = homeAddress(ip);
+    if (guard && peer.local && !pageLocal) return "Die Seite wollte ein Gerät in deinem eigenen Netz öffnen. Das lässt die Uhr nicht zu.";
     job.step = "Verbinde...";
     int code = 0;
     for (int i = 0; i < 2; i++) {
@@ -83,14 +102,14 @@ static const char *dial(WebLoad &job, const WebUrl &u)            // nullptr = v
         if (job.cancel) return "";
         bool ok;
         if (u.tls) {
-            secure.useBuiltinCACertBundle();
-            secure.setHandshakeTimeout(15);
-            secure.setConnectionTimeout(8000);
-            ok = secure.connect(ip, u.port, u.host.c_str(), nullptr, nullptr, nullptr);
+            peer.secure.useBuiltinCACertBundle();
+            peer.secure.setHandshakeTimeout(15);
+            peer.secure.setConnectionTimeout(8000);
+            ok = peer.secure.connect(ip, u.port, u.host.c_str(), nullptr, nullptr, nullptr);
             char text[8];
-            code = ok ? 0 : secure.lastError(text, sizeof(text));
-        } else ok = plain.connect(ip, u.port, 8000);
-        if (ok) { peer = u; return nullptr; }
+            code = ok ? 0 : peer.secure.lastError(text, sizeof(text));
+        } else ok = peer.plain.connect(ip, u.port, 8000);
+        if (ok) { peer.url = u; return nullptr; }
         explain(job, u.tls && code != -1 ? "TLS" : "TCP", code);
         if (code == -0x2700 || code == -0x3000)   // falscher Name / unbekannter Aussteller
             return "Das Zertifikat dieser Website stimmt nicht. Zur Sicherheit öffnet die Uhr sie nicht.";
@@ -100,20 +119,18 @@ static const char *dial(WebLoad &job, const WebUrl &u)            // nullptr = v
     if (code == -0x7780) return "Diese Website verlangt eine Verschlüsselung, die die Uhr nicht kann.";
     return u.tls && code != -1 ? "Die sichere Verbindung zu dieser Website klappt nicht." : "Die Website antwortet nicht.";
 }
-static const char *ask(WebLoad &job, const WebUrl &u, WebReader &in, bool image)
+struct Asked { std::string method, heads; const uint8_t *body; size_t size; bool guard; };       // guard: nicht ins eigene Netz
+static const char *ask(WebLoad &job, Peer &peer, const WebUrl &u, WebReader &in, const Asked &a)
 {
-    NetworkClient &net = line();
+    NetworkClient &net = peer.line();
     job.step = "Warte auf Antwort...";
-    std::string ask = (job.body.empty() ? "GET " : "POST ") + u.path + " HTTP/1.1\r\nHost: " + u.host;
+    std::string ask = a.method + " " + u.path + " HTTP/1.1\r\nHost: " + u.host;
     if (u.port != (u.tls ? 443 : 80)) ask += ":" + std::to_string(u.port);
-    ask += "\r\nUser-Agent: Mozilla/5.0 (Linux; ESP32-S3) SmartWatch/1.0\r\nAccept: ";
-    ask += image ? "image/jpeg,image/png;q=0.9" : "text/html,application/xhtml+xml,text/plain;q=0.8,image/jpeg;q=0.5,image/png;q=0.5";
-    ask += "\r\nAccept-Language: de,en;q=0.5\r\nAccept-Encoding: ";
-    ask += image ? "identity" : "gzip";
-    ask += "\r\nConnection: keep-alive\r\n";
-    if (!job.body.empty()) ask += "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " + std::to_string(job.body.size()) + "\r\n";
-    ask += "\r\n" + job.body;
-    if (net.write((const uint8_t *)ask.data(), ask.size()) != ask.size()) { explain(job, "Senden", 0); return "Die Verbindung ist abgerissen."; }
+    ask += std::string("\r\nUser-Agent: ") + WEB_AGENT + "\r\nAccept-Language: de,en;q=0.5\r\nConnection: keep-alive\r\n" + a.heads;
+    if (a.size || a.method == "POST") ask += "Content-Length: " + std::to_string(a.size) + "\r\n";
+    ask += "\r\n";
+    if (a.size <= 1000) ask.append((const char *)a.body, a.size);         // Kleines in einem Paket
+    if (net.write((const uint8_t *)ask.data(), ask.size()) != ask.size() || (a.size > 1000 && net.write(a.body, a.size) != a.size)) { explain(job, "Senden", 0); return "Die Verbindung ist abgerissen."; }
 
     uint8_t *buffer = (uint8_t *)malloc(4096);
     if (!buffer) return "Zu wenig Speicher.";
@@ -131,43 +148,152 @@ static const char *ask(WebLoad &job, const WebUrl &u, WebReader &in, bool image)
             if (millis() - last > SILENCE) { if (in.size) in.cut = true; break; }
             delay(5);
         }
-        if (millis() - job.since > MAX_TIME) { if (in.size) in.cut = true; break; }
+        if (over()) { if (in.size) in.cut = true; break; }
     }
-    if (in.length >= 0 && in.size < (size_t)in.length) in.cut = true;
+    if (in.length >= 0 && in.size < (size_t)in.length && a.method != "HEAD") in.cut = true;
     free(buffer);
-    if (error || !in.done || !in.keep || in.cut || in.bad) hangUp();
-    usedAt = millis();
+    if (error || !in.done || !in.keep || in.cut || in.bad) peer.hangUp();
+    peer.usedAt = millis();
     if (error) return error;
     if (!in.bad && in.headed()) return nullptr;
     explain(job, "Antwort", in.status);
     return in.bad ? "Die Website antwortet nicht richtig." : "Die Website schickt keine Antwort.";
 }
-static const char *fetch(WebLoad &job, WebReader &in, bool image)          // nullptr = eine Antwort ist da
+static const char *fetch(WebLoad &job, const std::string &url, WebReader &in, const Asked &a, bool *local = nullptr)     // nullptr = eine Antwort ist da
 {
     WebUrl u;
-    if (!webSplit(job.url, u)) return "Diese Adresse kann die Uhr nicht öffnen.";
+    if (!webSplit(url, u)) return "Diese Adresse kann die Uhr nicht öffnen.";
+    Peer *peer = nullptr, *oldest = &peers[0];
+    for (Peer &p : peers) {
+        if (!p.url.host.empty() && p.url.host == u.host && p.url.port == u.port && p.url.tls == u.tls) peer = &p;
+        if (oldest->url.host.empty()) continue;
+        if (p.url.host.empty() || p.usedAt - oldest->usedAt > 0x80000000u) oldest = &p;
+    }
     // Eine Eingabe nie über eine alte Verbindung: Reisst die ab, wäre unklar, ob sie angekommen ist
-    if (job.body.empty() && !peer.host.empty() && peer.host == u.host && peer.port == u.port && peer.tls == u.tls && millis() - usedAt < KEEP && line().connected()) {
-        const char *error = ask(job, u, in, image);
+    if (peer && (a.method == "GET" || a.method == "HEAD") && !(a.guard && peer->local && !pageLocal) && millis() - peer->usedAt < KEEP && peer->line().connected()) {
+        if (local) *local = peer->local;
+        const char *error = ask(job, *peer, u, in, a);
         if (!error || job.cancel) return error;
         in.restart();                             // inzwischen hat die Website sie geschlossen: neu verbinden
         job.detail.clear();
     }
-    const char *error = dial(job, u);
-    return error ? error : ask(job, u, in, image);
+    if (!peer) peer = oldest;
+    const char *error = dial(job, *peer, u, a.guard);
+    if (local) *local = peer->local;
+    return error ? error : ask(job, *peer, u, in, a);
+}
+static bool plainly(WebReader &in)                // auspacken, wenn nötig
+{
+    if (!in.size || in.encoding.empty() || in.encoding == "identity") return true;
+    return in.encoding.find("gzip") != std::string::npos && webUnpack(in.body, in.size, in.cut);
+}
+static std::string next(const WebReader &in, const std::string &url)       // Ziel einer Weiterleitung
+{
+    return in.status >= 301 && in.status <= 308 && in.status != 304 && !in.location.empty() ? webResolve(url, in.location) : "";
+}
+static std::string origin(const WebUrl &u) { return (u.tls ? "https://" : "http://") + u.host + (u.port == (u.tls ? 443 : 80) ? "" : ":" + std::to_string(u.port)); }
+bool webAsk(WebLoad &job, const WebAsk &ask, WebAnswer &out)
+{
+    WebUrl page, u;
+    for (const char c : ask.method) if (!isalpha((uint8_t)c)) return false;
+    if (ask.method.empty() || ask.method.size() > 10 || ask.heads.find("\n\r") != std::string::npos || ask.heads.size() > 8000 || !webSplit(job.url, page)) return false;
+    out.url = ask.url.substr(0, ask.url.find('#'));
+    Asked a = { ask.method, ask.heads, ask.body, ask.size, true };
+    a.heads += "Accept-Encoding: gzip\r\n";
+    if (a.heads.find("accept: ") != 0 && a.heads.find("\naccept: ") == std::string::npos) a.heads += "Accept: */*\r\n";
+    bool sent = false;                            // schon gesagt, von welcher Website die Anfrage kommt
+    for (int hop = 0; hop < 6; hop++) {
+        if (!webSplit(out.url, u) || (page.tls && !u.tls)) return false;
+        if (!sent && (origin(u) != origin(page) || (a.method != "GET" && a.method != "HEAD"))) { a.heads += "Origin: " + origin(page) + "\r\n"; sent = true; }
+        WebReader in(MAX_PACKED);
+        in.wanted = true;
+        const char *error = fetch(job, out.url, in, a);
+        job.detail.clear();
+        if (error || in.cut || !plainly(in) || in.cut) return false;
+        const std::string to = next(in, out.url);
+        if (to.empty()) {
+            out.status = in.status;
+            out.heads = in.lines;
+            out.data = in.body;
+            out.size = in.size;
+            in.body = nullptr;
+            return true;
+        }
+        WebUrl v;
+        if (!webSplit(to, v)) return false;
+        const bool other = origin(v) != origin(u);
+        if (in.status == 307 || in.status == 308 || a.method == "GET" || a.method == "HEAD") {
+            if (other && a.size) return false;    // Eingaben und selbst gesetzte Kopfzeilen (Schlüssel) nicht an einen anderen Server weiterreichen
+        } else { a.method = "GET"; a.body = nullptr; a.size = 0; }
+        if (other) { a.heads = "Accept: */*\r\nAccept-Encoding: gzip\r\n"; sent = false; }
+        out.url = to;
+    }
+    return false;
+}
+// Zuerst die Seite zeigen, wie sie ohne JavaScript ist, dann ihre Skripte laufen lassen
+static JsResult script(WebLoad &job, WebReader &in)
+{
+    const bool html = in.type.empty() || in.type.find("html") != std::string::npos;
+    if (!job.script || !html || !in.body || !jsWanted((const char *)in.body, in.size)) { jsClose(); return JS_SAME; }
+    const uint32_t letters = job.page->letters;
+    if (letters >= 40) {
+        WebLoad *first = new WebLoad();
+        first->url = job.url;
+        first->ticket = job.ticket;
+        first->status = job.status;
+        first->early = true;
+        first->replaces = job.replaces;
+        first->page = job.page;
+        first->body = job.body;
+        job.page = nullptr;
+        job.replaces = true;
+        lvgl_port_lock(-1);
+        webArrived(first);
+        lvgl_port_unlock();
+    }
+    JsResult r;
+    if (webOld((const char *)in.body, in.size, in.type)) {
+        const std::string utf8 = webUtf8((const char *)in.body, in.size);
+        free(in.body);
+        in.body = nullptr;
+        r = job.cancel ? JS_SAME : jsOpen(job, utf8.data(), utf8.size());
+    } else r = job.cancel ? JS_SAME : jsOpen(job, (const char *)in.body, in.size);
+    if (r == JS_PAGE && letters > 400 && job.page->letters < letters / 4) {        // die Skripte haben die Seite kaputt gemacht
+        jsClose();
+        delete job.page;
+        job.page = nullptr;
+        r = JS_SAME;
+    }
+    return r;
 }
 static void run(WebLoad &job)
 {
+    bool guard = false;                           // ein Skript hat dieses Ziel gewählt
+    deadline = job.since + MAX_TIME;
+    if (job.act >= 0) {
+        if (!jsAlive(job.live)) { job.gone = true; job.error = "Die Seite läuft nicht mehr."; return; }
+        deadline = millis() + 12000;
+        if (jsAct(job) != JS_GO) {
+            if (!job.page) { job.gone = true; job.error = "Die Seite läuft nicht mehr."; }
+            return;
+        }
+        guard = true;
+        job.act = -1;
+        deadline = millis() + MAX_TIME;
+    }
     for (int hop = 0;; hop++) {
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < (job.image ? 1500000 : 3500000)) jsClose();        // Platz für die neue Seite
         WebReader in(job.image ? MAX_IMAGE : MAX_PACKED);
-        job.error = fetch(job, in, job.image);
+        Asked a = { job.body.empty() ? "GET" : "POST", "", (const uint8_t *)job.body.data(), job.body.size(), guard };
+        a.heads = job.image ? "Accept: image/jpeg,image/png;q=0.9\r\nAccept-Encoding: identity\r\n"
+                            : "Accept: text/html,application/xhtml+xml,text/plain;q=0.8,image/jpeg;q=0.5,image/png;q=0.5\r\nAccept-Encoding: gzip\r\n";
+        if (!job.body.empty()) a.heads += "Content-Type: application/x-www-form-urlencoded\r\n";
+        bool local = false;
+        job.error = fetch(job, job.url, in, a, &local);
         if (job.error || job.cancel) return;
-        std::string to;
-        if (in.status >= 301 && in.status <= 308 && in.status != 304 && !in.location.empty()) to = webResolve(job.url, in.location);
+        std::string to = next(in, job.url);
         if (to.empty()) {
-            if (in.size && in.encoding.find("gzip") != std::string::npos) {
-                if (!unpack(in.body, in.size, in.cut)) { job.error = "Die Seite lässt sich nicht auspacken."; return; }
-            } else if (in.size && !in.encoding.empty() && in.encoding != "identity") { job.error = "Die Seite lässt sich nicht auspacken."; return; }
+            if (!plainly(in)) { job.error = "Die Seite lässt sich nicht auspacken."; return; }
             job.status = in.status;
             const bool picture = in.size > 26 && (!memcmp(in.body, "\x89PNG", 4) || (in.body[0] == 0xFF && in.body[1] == 0xD8));
             if (job.image || picture) {
@@ -187,7 +313,18 @@ static void run(WebLoad &job)
             job.page = new WebPage();
             webParse(*job.page, in.body ? (const char *)in.body : "", in.size, job.url, in.type);
             job.page->cut |= in.cut;
-            if (job.page->refresh.empty() || job.page->refresh == job.url) return;
+            if (job.page->refresh.empty() || job.page->refresh == job.url) {
+                pageLocal = local;
+                const JsResult r = script(job, in);
+                if (r != JS_GO) return;
+                delete job.page;                  // die von vor der Weiterleitung
+                job.page = nullptr;
+                guard = true;
+                if (millis() - job.since > 90000) { job.error = "Die Website leitet im Kreis weiter."; return; }
+                deadline = millis() + MAX_TIME;
+                if (hop >= 6) { job.error = "Die Website leitet im Kreis weiter."; return; }
+                continue;
+            }
             to = job.page->refresh;
             delete job.page;
             job.page = nullptr;
@@ -197,30 +334,38 @@ static void run(WebLoad &job)
             if (!webSplit(job.url, a) || !webSplit(to, b) || a.host != b.host || (a.tls && !b.tls)) { job.error = "Die Website will die Eingabe woanders hin schicken."; return; }
         }
         if (job.cancel) return;
-        if (hop >= 6 || millis() - job.since > MAX_TIME) { job.error = "Die Website leitet im Kreis weiter."; return; }
+        if (hop >= 6 || over()) { job.error = "Die Website leitet im Kreis weiter."; return; }
         job.url = to;
     }
 }
 static std::atomic<bool> busy{ false };
 bool webBusy() { return busy; }
-void webHangUp() { if (!busy) hangUp(); }        // sonst schliesst sie der Auftrag, wenn er abbricht
+static std::atomic<bool> drop{ false };
 // Ein einziger Task, der auf Aufträge wartet. Sein Stapel liegt im PSRAM: intern ist nach der ersten sicheren
 // Verbindung oft kein so grosses Stück mehr frei. Er darf darum nie selbst in den Flash schreiben.
-static const uint32_t STACK = 16384;
+// JavaScript braucht viel davon: Jeder verschachtelte Aufruf einer Seite liegt darauf.
+static const uint32_t STACK = 196608;
 static TaskHandle_t loader = nullptr;
-static WebLoad *next = nullptr;
+static std::atomic<WebLoad *> queued{ nullptr };
 static void loadTask(void *)
 {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        WebLoad *job = next;
+        if (drop.exchange(false)) { hangUp(); jsClose(); }
+        WebLoad *job = queued.exchange(nullptr);
+        if (!job) continue;
         run(*job);
-        if (job->cancel) hangUp();
         lvgl_port_lock(-1);
         busy = false;
         webArrived(job);
         lvgl_port_unlock();
     }
+}
+void webHangUp()                                  // im Task, dort gehört alles hin
+{
+    if (!loader) return;
+    drop = true;
+    xTaskNotifyGive(loader);
 }
 static bool ready()
 {
@@ -236,7 +381,7 @@ bool webStart(WebLoad *job)
     busy = true;
     job->since = millis();
     if (ready()) {
-        next = job;
+        queued = job;
         xTaskNotifyGive(loader);
         return true;
     }
