@@ -41,6 +41,8 @@ public:
     ~WebReader();
     void feed(const uint8_t *data, size_t size);
     bool done = false, bad = false, cut = false;  // cut: länger als erlaubt
+    bool keep = false;                            // die Verbindung bleibt nach dieser Antwort offen
+    void restart() { head.clear(); state = HEAD; size = 0; bad = done = cut = keep = false; }
     int status = 0;
     std::string type, location, encoding;
     uint8_t *body = nullptr;

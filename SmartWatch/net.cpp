@@ -4,6 +4,8 @@
 #include <Preferences.h>
 #include <SD_MMC.h>
 #include <FS.h>
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 #include "app.h"
 
 static Preferences prefs;
@@ -14,7 +16,20 @@ static String password, uploadToken;            // für jede Sitzung neu
 static File upload;
 static bool uploadOk = false;
 
-void netBegin() { prefs.begin("wifi"); }          // eingeschaltet wird erst bei Bedarf, siehe wifiFor() in ui.cpp
+// Eine verschlüsselte Verbindung braucht rund 45 KB, davon zweimal 17 KB am Stück. Die fertige Bibliothek nimmt sie nur aus
+// dem internen Speicher, und dort ist neben Bluetooth, WLAN und Anzeige kein so grosses Stück mehr frei. Darum aus dem PSRAM.
+static void *tlsAlloc(size_t count, size_t size)
+{
+    void *p = nullptr;
+    if (count * size <= 256) p = heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);     // Rechenzahlen: schnell
+    if (!p) p = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+void netBegin()                                   // eingeschaltet wird erst bei Bedarf, siehe wifiFor() in ui.cpp
+{
+    mbedtls_platform_set_calloc_free(tlsAlloc, heap_caps_free);
+    prefs.begin("wifi");
+}
 
 static bool enabled = false;
 void netEnable(bool on)

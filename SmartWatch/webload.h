@@ -9,9 +9,11 @@ struct WebLoad {
     unsigned ticket = 0;
     std::atomic<bool> cancel{ false };
     std::atomic<size_t> got{ 0 };
+    std::atomic<const char *> step{ nullptr };    // was gerade läuft, für die Anzeige
     uint32_t since = 0;
     // Ergebnis
     const char *error = nullptr;                  // leer = abgebrochen
+    std::string detail;                           // Fehlernummer und Speicher, zum Weitersagen
     bool unreachable = false;
     int status = 0;
     WebPage *page = nullptr;
@@ -20,4 +22,5 @@ struct WebLoad {
     ~WebLoad() { delete page; free(data); }
 };
 bool webStart(WebLoad *job);                      // false = der letzte läuft noch
+void webHangUp();                                 // die offen gehaltene Verbindung schliessen
 void webArrived(WebLoad *job);                    // in browser.cpp, unter lvgl_port_lock(); gehört danach dem Browser

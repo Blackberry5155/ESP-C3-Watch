@@ -1,5 +1,6 @@
 // Seiten für den Browser aus dem Netz holen, direkt über das WLAN der Uhr. Ein eigener Task, die Oberfläche läuft weiter.
 #include <NetworkClientSecure.h>
+#include <esp_heap_caps.h>
 #include <miniz.h>
 #include "lvgl_v8_port.h"
 #include "app.h"
@@ -40,35 +41,79 @@ static bool unpack(uint8_t *&data, size_t &size, bool &cut)
     return true;
 }
 
-static const char *fetch(WebLoad &job, WebReader &in, bool image)          // nullptr = eine Antwort ist da
+// Die letzte Verbindung bleibt kurz offen: Der nächste Verweis auf derselben Website spart so den Aufbau, gut eine Sekunde.
+static NetworkClientSecure secure;
+static NetworkClient plain;
+static WebUrl peer;                               // wohin sie geht; leerer host = nirgends
+static uint32_t usedAt = 0;
+static const uint32_t KEEP = 20000;
+static NetworkClient &line() { return peer.tls ? (NetworkClient &)secure : plain; }
+static void hangUp() { secure.stop(); plain.stop(); peer.host.clear(); }
+
+static void explain(WebLoad &job, const char *what, int code)
 {
-    WebUrl u;
-    if (!webSplit(job.url, u)) return "Diese Adresse kann die Uhr nicht öffnen.";
-    NetworkClientSecure secure;
-    NetworkClient plain;
-    NetworkClient &net = u.tls ? (NetworkClient &)secure : plain;
-    if (u.tls) {
-        secure.useBuiltinCACertBundle();
-        secure.setHandshakeTimeout(12);
+    char text[80];
+    snprintf(text, sizeof(text), "%s %s%04X, Speicher %u/%u KB", what, code < 0 ? "-" : "", (unsigned)abs(code),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+    job.detail = text;
+    Serial.printf("Browser: %s\n", text);
+}
+static const char *dial(WebLoad &job, const WebUrl &u)            // nullptr = verbunden
+{
+    hangUp();
+    job.step = "Suche die Website...";
+    IPAddress ip;
+    bool found = false;
+    const uint32_t start = millis();
+    for (int i = 0; i < 4 && !found && !job.cancel && millis() - start < 12000; i++) {          // gleich nach dem Einschalten klappt es oft noch nicht
+        if (i) delay(400);
+        found = Network.hostByName(u.host.c_str(), ip) == 1;
     }
-    if (!(u.tls ? secure.connect(u.host.c_str(), u.port, 8000) : plain.connect(u.host.c_str(), u.port, 8000))) {
-        char text[8];
-        const int code = u.tls ? secure.lastError(text, sizeof(text)) : 0;
-        Serial.printf("Browser: keine Verbindung (%d)\n", code);
-        if (code == -0x2700) return "Das Zertifikat dieser Website stimmt nicht. Zur Sicherheit öffnet die Uhr sie nicht.";
-        job.unreachable = true;
-        return "Die Website antwortet nicht. Stimmt die Adresse?";
+    if (job.cancel) return "";
+    if (!found) {
+        IPAddress other;
+        const bool online = Network.hostByName("pool.ntp.org", other) == 1;
+        explain(job, "DNS", online);
+        return online ? "Diese Adresse findet die Uhr nicht. Ist sie richtig geschrieben?" : "Das WLAN hat gerade kein Internet.";
     }
+    job.step = "Verbinde...";
+    int code = 0;
+    for (int i = 0; i < 2; i++) {
+        if (i) delay(500);
+        if (job.cancel) return "";
+        bool ok;
+        if (u.tls) {
+            secure.useBuiltinCACertBundle();
+            secure.setHandshakeTimeout(15);
+            secure.setConnectionTimeout(8000);
+            ok = secure.connect(ip, u.port, u.host.c_str(), nullptr, nullptr, nullptr);
+            char text[8];
+            code = ok ? 0 : secure.lastError(text, sizeof(text));
+        } else ok = plain.connect(ip, u.port, 8000);
+        if (ok) { peer = u; return nullptr; }
+        explain(job, u.tls && code != -1 ? "TLS" : "TCP", code);
+        if (code == -0x2700 || code == -0x3000)   // falscher Name / unbekannter Aussteller
+            return "Das Zertifikat dieser Website stimmt nicht. Zur Sicherheit öffnet die Uhr sie nicht.";
+    }
+    if (code == -0x7F00) return "Zu wenig Speicher für die sichere Verbindung. Starte die Uhr neu.";
+    job.unreachable = true;
+    if (code == -0x7780) return "Diese Website verlangt eine Verschlüsselung, die die Uhr nicht kann.";
+    return u.tls && code != -1 ? "Die sichere Verbindung zu dieser Website klappt nicht." : "Die Website antwortet nicht.";
+}
+static const char *ask(WebLoad &job, const WebUrl &u, WebReader &in, bool image)
+{
+    NetworkClient &net = line();
+    job.step = "Warte auf Antwort...";
     std::string ask = (job.body.empty() ? "GET " : "POST ") + u.path + " HTTP/1.1\r\nHost: " + u.host;
     if (u.port != (u.tls ? 443 : 80)) ask += ":" + std::to_string(u.port);
     ask += "\r\nUser-Agent: Mozilla/5.0 (Linux; ESP32-S3) SmartWatch/1.0\r\nAccept: ";
     ask += image ? "image/jpeg,image/png;q=0.9" : "text/html,application/xhtml+xml,text/plain;q=0.8,image/jpeg;q=0.5,image/png;q=0.5";
     ask += "\r\nAccept-Language: de,en;q=0.5\r\nAccept-Encoding: ";
     ask += image ? "identity" : "gzip";
-    ask += "\r\nConnection: close\r\n";
+    ask += "\r\nConnection: keep-alive\r\n";
     if (!job.body.empty()) ask += "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " + std::to_string(job.body.size()) + "\r\n";
     ask += "\r\n" + job.body;
-    if (net.write((const uint8_t *)ask.data(), ask.size()) != ask.size()) return "Die Website antwortet nicht.";
+    if (net.write((const uint8_t *)ask.data(), ask.size()) != ask.size()) { explain(job, "Senden", 0); return "Die Verbindung ist abgerissen."; }
 
     uint8_t *buffer = (uint8_t *)malloc(4096);
     if (!buffer) return "Zu wenig Speicher.";
@@ -90,9 +135,26 @@ static const char *fetch(WebLoad &job, WebReader &in, bool image)          // nu
     }
     if (in.length >= 0 && in.size < (size_t)in.length) in.cut = true;
     free(buffer);
-    net.stop();
+    if (error || !in.done || !in.keep || in.cut || in.bad) hangUp();
+    usedAt = millis();
     if (error) return error;
-    return in.bad || !in.headed() ? "Die Website antwortet nicht richtig." : nullptr;
+    if (!in.bad && in.headed()) return nullptr;
+    explain(job, "Antwort", in.status);
+    return in.bad ? "Die Website antwortet nicht richtig." : "Die Website schickt keine Antwort.";
+}
+static const char *fetch(WebLoad &job, WebReader &in, bool image)          // nullptr = eine Antwort ist da
+{
+    WebUrl u;
+    if (!webSplit(job.url, u)) return "Diese Adresse kann die Uhr nicht öffnen.";
+    // Eine Eingabe nie über eine alte Verbindung: Reisst die ab, wäre unklar, ob sie angekommen ist
+    if (job.body.empty() && !peer.host.empty() && peer.host == u.host && peer.port == u.port && peer.tls == u.tls && millis() - usedAt < KEEP && line().connected()) {
+        const char *error = ask(job, u, in, image);
+        if (!error || job.cancel) return error;
+        in.restart();                             // inzwischen hat die Website sie geschlossen: neu verbinden
+        job.detail.clear();
+    }
+    const char *error = dial(job, u);
+    return error ? error : ask(job, u, in, image);
 }
 static void run(WebLoad &job)
 {
@@ -141,22 +203,43 @@ static void run(WebLoad &job)
 }
 static std::atomic<bool> busy{ false };
 bool webBusy() { return busy; }
-static void loadTask(void *arg)
+void webHangUp() { if (!busy) hangUp(); }        // sonst schliesst sie der Auftrag, wenn er abbricht
+// Ein einziger Task, der auf Aufträge wartet. Sein Stapel liegt im PSRAM: intern ist nach der ersten sicheren
+// Verbindung oft kein so grosses Stück mehr frei. Er darf darum nie selbst in den Flash schreiben.
+static const uint32_t STACK = 16384;
+static TaskHandle_t loader = nullptr;
+static WebLoad *next = nullptr;
+static void loadTask(void *)
 {
-    WebLoad *job = (WebLoad *)arg;
-    run(*job);
-    lvgl_port_lock(-1);
-    busy = false;
-    webArrived(job);
-    lvgl_port_unlock();
-    vTaskDelete(nullptr);
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        WebLoad *job = next;
+        run(*job);
+        if (job->cancel) hangUp();
+        lvgl_port_lock(-1);
+        busy = false;
+        webArrived(job);
+        lvgl_port_unlock();
+    }
+}
+static bool ready()
+{
+    if (loader) return true;
+    static StaticTask_t task;                    // die Verwaltung muss intern liegen
+    StackType_t *stack = (StackType_t *)heap_caps_malloc(STACK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (stack) loader = xTaskCreateStaticPinnedToCore(loadTask, "browser", STACK, nullptr, 1, stack, &task, 0);
+    return loader;
 }
 bool webStart(WebLoad *job)
 {
     if (busy) return false;
     busy = true;
     job->since = millis();
-    if (xTaskCreatePinnedToCore(loadTask, "browser", 12288, job, 1, nullptr, 0) == pdPASS) return true;
+    if (ready()) {
+        next = job;
+        xTaskNotifyGive(loader);
+        return true;
+    }
     busy = false;
     job->error = "Zu wenig Speicher.";
     webArrived(job);

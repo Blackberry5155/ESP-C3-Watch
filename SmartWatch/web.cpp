@@ -163,6 +163,7 @@ void WebReader::parseHead()
     bool chunked = false;
     if (head.size() > 12 && starts(head, "HTTP/1.")) status = atoi(head.c_str() + 9);
     if (status < 100 || status > 599) { bad = true; return; }
+    keep = head[7] == '1';
     for (size_t at = head.find('\n'); at != string::npos && at + 1 < head.size();) {
         const size_t next = head.find('\n', at + 1);
         const string line = head.substr(at + 1, next == string::npos ? next : next - at - 1);
@@ -173,6 +174,7 @@ void WebReader::parseHead()
         if (name == "content-type") type = lower(value);
         else if (name == "location") location = value;
         else if (name == "content-encoding") encoding = lower(value);
+        else if (name == "connection") { if (lower(value).find("close") != string::npos) keep = false; }
         else if (name == "transfer-encoding") chunked = lower(value).find("chunked") != string::npos;
         else if (name == "content-length" && !value.empty() && isdigit((uint8_t)value[0])) length = strtol(value.c_str(), nullptr, 10);
     }
@@ -204,6 +206,7 @@ void WebReader::feed(const uint8_t *data, size_t n)
     while (i < n && !done && !bad) {
         if (state == HEAD) {
             const char c = data[i++];
+            if (c == '\n' && head.empty()) continue;         // Rest der Antwort davor
             if (c != '\r') head += c;
             if (head.size() > 32768) bad = true;
             else if (head.size() >= 2 && c == '\n' && head[head.size() - 2] == '\n') parseHead();

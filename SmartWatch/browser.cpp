@@ -16,7 +16,7 @@ struct Visit { string url, title; bool post; size_t part; int scroll; };
 static std::vector<Visit> visits;                 // der letzte ist die offene Seite
 static WebPage *shown = nullptr;                  // gehört zum letzten Besuch
 static enum Screen { HOME, PAGE, TROUBLE } screen = HOME;
-static string troubleText, troubleUrl;
+static string troubleText, troubleUrl, troubleDetail;
 static bool troubleWifi, troublePlain;            // WLAN wählen oder unverschlüsselt versuchen anbieten
 
 enum Going { FORWARD, BACK, AGAIN };
@@ -34,6 +34,7 @@ static string host(const string &url) { WebUrl u; return webSplit(url, u) ? !u.h
 struct Favorite { string url, title; };
 static std::vector<Favorite> favorites;
 static int engine = 0;
+static bool large = false;                        // grosse Schrift
 static const struct { const char *name, *url; } ENGINES[] = {
     { "DuckDuckGo", "https://lite.duckduckgo.com/lite/?q=" }, { "Wikipedia", "https://de.wikipedia.org/w/index.php?search=" } };
 static Preferences prefs;
@@ -44,6 +45,7 @@ static void favoritesLoad()
     loaded = true;
     prefs.begin("browser");
     engine = prefs.getString("suche", "0") == "1";
+    large = prefs.getString("schrift", "0") == "1";
     const string all = prefs.getString("favoriten", "https://de.wikipedia.org/\tWikipedia\nhttps://www.tagesschau.de/\tTagesschau\n").c_str();
     for (size_t at = 0; at < all.size();) {
         const size_t end = min(all.size(), all.find('\n', at)), tab = all.find('\t', at);
@@ -73,7 +75,7 @@ static bool more;                                 // nach diesem Teil geht es we
 static int viewH;
 static struct { int line, link; } touched = { -1, -1 };
 
-static const lv_font_t *fontOf(WebKind k) { return k == W_TITLE ? &font_de_28 : &font_de_20; }
+static const lv_font_t *fontOf(WebKind k) { return k == W_TITLE || (large && k < W_IMAGE) ? &font_de_28 : &font_de_20; }
 static uint32_t decodeAt(const string &s, uint32_t &p)            // web.cpp schreibt nur gültige Zeichen bis drei Bytes
 {
     const uint8_t c = s[p];
@@ -260,7 +262,7 @@ static void remember()                            // wo man auf der offenen Seit
 {
     if (screen == PAGE && scroller && !visits.empty()) visits.back().scroll = lv_obj_get_scroll_y(scroller);
 }
-static void trouble(const string &url, const char *text, bool wifi = false, bool plain = false)
+static void trouble(const string &url, const char *text, bool wifi = false, bool plain = false, const string &detail = "")
 {
     if (pictureNote) { setText(pictureNote, text); return; }
     remember();
@@ -269,6 +271,7 @@ static void trouble(const string &url, const char *text, bool wifi = false, bool
     troubleText = text;
     troubleWifi = wifi;
     troublePlain = plain;
+    troubleDetail = detail;
     rebuild = true;
 }
 static void forgetPage()
@@ -295,9 +298,9 @@ void webArrived(WebLoad *job)
     if (job->ticket != ticket || job->cancel || !active) { delete job; return; }
     if (job->image) {
         if (!job->error && !pictureNote && !overlay && uiBrowserVisible()) { showPicture("Bild"); button(overlay, "Zurück", onClose, nullptr, 320); }        // die Adresse war ein Bild
-        if (job->error) trouble(job->url, job->error);
+        if (job->error) trouble(job->url, job->error, false, false, job->detail);
         else if (pictureNote) { pictureData(job->data, job->size); job->data = nullptr; }
-    } else if (job->error) trouble(job->url, job->error, false, job->unreachable && !job->url.compare(0, 8, "https://") && job->body.empty());
+    } else if (job->error) trouble(job->url, job->error, false, job->unreachable && !job->url.compare(0, 8, "https://") && job->body.empty(), job->detail);
     else {
         remember();
         forgetPage();
@@ -343,6 +346,7 @@ static bool goBack()                              // false = es gibt keine Seite
     troubleUrl = visits.back().url;
     troubleText = "";
     troubleWifi = troublePlain = false;
+    troubleDetail = "";
     rebuild = true;
     load(visits.back().url, BACK);
     return true;
@@ -451,6 +455,25 @@ static void showPart(size_t part)
     backTo = 0;
     rebuild = true;
 }
+static void toggleSize()                          // andere Schriftgrösse, an derselben Stelle weiterlesen
+{
+    uint32_t block = 0;
+    remember();
+    const bool open = shown && !visits.empty();
+    if (open) for (const Line &l : lines) if (l.y <= visits.back().scroll) block = l.block; else break;
+    large = !large;
+    prefs.putString("schrift", large ? "1" : "0");
+    if (!open) return;
+    Visit &v = visits.back();
+    parts = { { 0, 0 } };
+    v.part = 0;
+    do layout(v.part); while (more && (lines.empty() || lines.back().block < block) && ++v.part);
+    v.scroll = 0;
+    for (const Line &l : lines) if (l.block >= block) { if (block) v.scroll = l.y + 40; break; }
+    if (screen != PAGE) return;
+    backTo = v.scroll;
+    rebuild = true;
+}
 static void onHome() { remember(); stop(); screen = HOME; troubleText = ""; rebuild = true; }
 static string current() { return screen == TROUBLE ? troubleUrl : screen == PAGE && !visits.empty() ? visits.back().url : ""; }
 static void onFavorite(lv_event_t *)
@@ -483,6 +506,7 @@ static void onMenu(lv_event_t *)
         prefs.putString("suche", engine ? "1" : "0");
         lv_label_set_text(lv_obj_get_child(lv_event_get_current_target(e), 0), (String("Suche mit ") + ENGINES[engine].name).c_str());
     }, nullptr, 340);
+    button(o, large ? "Normale Schrift" : "Grosse Schrift", [](lv_event_t *) { closeOverlay(); toggleSize(); }, nullptr, 340);
     if (!visits.empty()) button(o, "Verlauf löschen", [](lv_event_t *) { stop(); visits.clear(); forgetPage(); screen = HOME; troubleText = ""; rebuild = true; closeOverlay(); }, nullptr, 340);
     button(o, LV_SYMBOL_WIFI " WLAN wählen", [](lv_event_t *) { uiChooseWifi(); }, nullptr, 340);
     button(o, "Beenden", [](lv_event_t *) { closeOverlay(); uiOpenApps(); }, nullptr, 340);
@@ -551,6 +575,7 @@ static void buildTrouble()
     if (troubleWifi) button(scroller, LV_SYMBOL_WIFI " WLAN wählen", [](lv_event_t *) { uiChooseWifi(); }, nullptr, 340, BLUE);
     button(scroller, "Nochmals versuchen", [](lv_event_t *) { reload(); }, nullptr, 340, troubleWifi ? 0x2A2A2E : BLUE);
     if (troublePlain) button(scroller, "Ohne Verschlüsselung", [](lv_event_t *) { load("http://" + troubleUrl.substr(8), FORWARD); }, nullptr, 340);
+    if (!troubleDetail.empty()) wrapped(scroller, troubleDetail.c_str(), &font_de_20, 0x6E767E);
 }
 static void build()
 {
@@ -615,7 +640,8 @@ static void browserTick()
     const bool busy = loading();
     if (busy) {
         uiWake();                                 // höchstens gut eine Minute
-        String text = !netConnected() ? "WLAN verbindet sich..." : "Lade...";
+        const char *step = running && running->ticket == ticket ? running->step.load() : nullptr;
+        String text = !netConnected() ? "WLAN verbindet sich..." : step ? step : "Lade...";
         if (running && running->ticket == ticket && running->got) text = "Lade... " + String((unsigned)(running->got / 1000)) + " KB";
         setText(pictureNote ? pictureNote : note, text.c_str());
     }
@@ -630,6 +656,7 @@ static void browserClose()                        // der Verlauf bleibt bis zum 
     remember();
     active = false;
     stop();
+    webHangUp();
     forgetPage();
     scroller = view = note = reloadLabel = nullptr;
     rebuild = false;

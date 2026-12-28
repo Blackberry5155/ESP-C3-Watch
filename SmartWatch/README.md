@@ -76,10 +76,11 @@ In der Handy-App auf der Seite **Apps** (ab Firmware 2.5.0). Alle Apps stecken s
 Der Wecker braucht die Uhrzeit vom Handy: Nach leerem Akku muss sich die Uhr zuerst einmal verbinden.
 
 ## Browser
-Ab Firmware 2.13.0, unter **Mehr → Browser** oder als eigene App (in der Handy-App auf der Seite **Apps** holen). Er lädt über das WLAN der Uhr, ein Handy braucht es nicht. Ist noch kein Netz gespeichert, führt **WLAN wählen** dorthin.
+Ab Firmware 2.13.0, unter **Mehr → Browser** oder als eigene App (in der Handy-App auf der Seite **Apps** holen). Er lädt über das WLAN der Uhr, ein Handy braucht es nicht. Ist noch kein Netz gespeichert, führt **WLAN wählen** dorthin. Zeigt Version 2.13.0 immer „Die Website antwortet nicht", hilft Firmware 2.14.0.
 - **Suchen:** **Suche oder Adresse** antippen. Eine Adresse wie `wikipedia.org` öffnet die Uhr direkt, alles andere sucht sie mit DuckDuckGo oder Wikipedia (umschaltbar im Menü).
 - **Lesen:** Der Artikel steht zuoberst, Menüs und Fusszeile darunter. Blaue Wörter sind Verweise. Bilder lädt die Uhr erst beim Antippen, und nur JPG und PNG. Lange Seiten kommen in Teilen, **Weiterlesen** zeigt den nächsten.
 - **Leiste unten:** zurück, neu laden oder abbrechen, suchen, Menü. Nach rechts wischen geht auch zurück.
+- **Grosse Schrift:** im Menü ein- und ausschalten, die Uhr merkt es sich (ab Firmware 2.14.0).
 - **Favoriten:** im Menü hinzufügen oder entfernen, bis zu 12. Sie bleiben auf der Uhr gespeichert, der Verlauf nur bis zum Neustart.
 
 Was er nicht kann:
@@ -90,6 +91,18 @@ Was er nicht kann:
 - Von sehr langen Seiten zeigt er nur den Anfang.
 
 Verbindungen sind verschlüsselt und die Uhr prüft das Zertifikat der Website, aber nicht, ob es abgelaufen ist. Bei Seiten ohne Verschlüsselung steht oben **Nicht verschlüsselt**; Eingaben von einer verschlüsselten Seite schickt sie nie unverschlüsselt weiter.
+
+Klappt eine Seite nicht, sagt die Uhr, woran es liegt (ab Firmware 2.14.0):
+
+| Meldung | Was hilft |
+|---|---|
+| Das WLAN hat gerade kein Internet. | Router oder Hotspot prüfen; in Gastnetzen fehlt oft die Anmeldung |
+| Diese Adresse findet die Uhr nicht. | Schreibweise prüfen |
+| Die Website antwortet nicht. | später nochmals versuchen, die Website ist wohl gestört |
+| Das Zertifikat dieser Website stimmt nicht. | nichts: Die Uhr öffnet sie zur Sicherheit nicht |
+| Zu wenig Speicher für die sichere Verbindung. | Uhr neu starten |
+
+Darunter steht klein und grau der genaue Fehler, zum Beispiel `TLS -7200, Speicher 58/7 KB`. Er hilft beim Suchen der Ursache.
 
 ## Dateien und Musik
 Ab Firmware 2.8.0 und Handy-App 1.9.0. An der Uhr unter **Dateien** (vorher in der Handy-App auf der Seite **Apps** holen) oder **Mehr → Dateien ansehen**, in der Handy-App auf der Seite **Uhr**.
