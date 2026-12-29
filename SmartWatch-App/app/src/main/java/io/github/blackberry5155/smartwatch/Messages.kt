@@ -72,6 +72,7 @@ class Messages(private val context: Context, private val settings: SharedPrefere
         val lines = if (calling) null else conversation(n)
         val body: String
         val at: Long                              // Nummer der Zeile auf der Uhr
+        var time = sbn.postTime
         if (lines != null) {
             val before = shown[sbn.key] ?: old
             val fresh = lines.filter { it.sender != null && it.time > before }
@@ -80,6 +81,7 @@ class Messages(private val context: Context, private val settings: SharedPrefere
             fresh.takeLast(5).forEach { places[number("${sbn.key}/${it.time}")] = at }
             offer(id, sbn.key, lines)
             if (fresh.isEmpty()) return
+            time = fresh.last().time
             val group = n.extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)
             body = fresh.takeLast(5).joinToString("\n") { if (group && !it.sender.isNullOrEmpty()) "${it.sender}: ${it.text}" else it.text }
         } else {
@@ -92,7 +94,7 @@ class Messages(private val context: Context, private val settings: SharedPrefere
         }
         settings.edit().putLong("seen", maxOf(settings.getLong("seen", 0), sbn.postTime)).apply()
         val line = Protocol.line("notify", "id" to id, "src" to if (calling) "Anruf" else label(pkg), "title" to Protocol.fit(title, 300),
-            "body" to Protocol.fit(body, 3000), "reply" to (way != null), "at" to at)
+            "body" to Protocol.fit(body, 3000), "reply" to (way != null), "at" to at, "when" to time / 1000)
         pass(id, lines != null, line)
     }
 
@@ -102,7 +104,7 @@ class Messages(private val context: Context, private val settings: SharedPrefere
         if (!chat) waiting.removeAll { it.id == id }
         waiting += Waiting(id, chat, line)
         if (waiting.count { it.id == id } > 6) waiting.removeAt(waiting.indexOfFirst { it.id == id })
-        if (waiting.size > 20) waiting.removeAt(0)
+        if (waiting.size > 40) waiting.removeAt(0)         // im Tiefschlaf kommt über Nacht einiges zusammen
     }
     private fun photoLine(id: Long, at: Long, photo: Long) = Protocol.line("photo", "id" to id, "at" to at, "p" to photo)
     /** Fotos zu Nachrichten, die schon auf der Uhr stehen. Signal liefert sie oft erst nach, wenn sie geladen sind. */

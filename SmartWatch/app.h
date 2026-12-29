@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.17.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.18.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine {
@@ -173,8 +173,6 @@ extern bool bleShortVisit;                    // Kontrolle im Schlaf: das Handy 
 // Protokoll (gadgetbridge.cpp)
 void gbHandleLine(const std::string &line);
 void gbSetTime(const std::string &line);
-bool gbIsMessage(const std::string &line);
-extern time_t chatTime;                       // Uhrzeit für neue Chatzeilen; 0 = jetzt
 String jsonQuote(const String &s);
 void appsReport(const String &known);         // Liste aller Apps für die Handy-App (ui.cpp)
 uint32_t newId();                             // Nummer für einen Auftrag ans Handy
@@ -241,7 +239,6 @@ void lockReport();
 
 // Stromregler AXP2101 (SmartWatch.ino): Ausgang ALDO1 bis ALDO4 einschalten, falls er aus ist
 void pmuRailOn(int aldo);
-void batteryBeginAlone();                     // Akku einmal prüfen, ohne dass Display und Touch laufen
 
 // Schlaf bei dunklem Display (nap.cpp): Bluetooth ist aus, der Speicher bleibt erhalten
 void napPoll();
@@ -269,7 +266,6 @@ String reportLast();                          // Grund des letzten Starts, für 
 void sleepAnnounced();                        // langer Druck: Ab jetzt führt auch ein Absturz in den Tiefschlaf
 String sleepNote(bool &odd);                  // wie die Uhr aus dem Tiefschlaf kam; odd = wohl ungewollt
 void sleepPlan();                             // der nächste Neustart führt in den Tiefschlaf
-void sleepShowMissed();                       // im Schlaf gefundene Mitteilungen anzeigen
 extern volatile bool sleepWanted;             // von ui.cpp gesetzt, von loop() ausgeführt
 
 // Wecker (alarm.cpp)

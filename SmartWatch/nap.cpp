@@ -6,7 +6,7 @@
 #include "app.h"
 
 static const gpio_num_t BOOT = GPIO_NUM_0;
-static const uint32_t CHECK_EVERY = 5 * 60 * 1000, CHECK_QUIET = 30 * 60 * 1000, LISTEN_EVERY = 5000;      // Millisekunden
+static const uint32_t CHECK_EVERY = 5 * 60 * 1000, CHECK_QUIET = 30 * 60 * 1000, LISTEN_EVERY = 10000;      // Millisekunden
 static const uint32_t FIND_PHONE = 25000, FIND_AGAIN = 10000, GREETING = 20000, QUIET = 3000, MAX_VISIT = 45000;
 static unsigned naps = 0;
 unsigned napCount() { return naps; }

@@ -124,10 +124,9 @@ static int chatApp(const String &src)
     if (src == "Signal") return APP_SIGNAL;
     return APP_NONE;
 }
-time_t chatTime = 0;
-static void chatAppend(Chat &c, const String &text, bool mine, uint32_t id = 0, const String &note = "")
+static void chatAppend(Chat &c, const String &text, bool mine, uint32_t id = 0, const String &note = "", time_t at = 0)
 {
-    c.lines.push_back({ text, mine, chatTime ? chatTime : time(nullptr), id, note });
+    c.lines.push_back({ text, mine, at ? at : time(nullptr), id, note });
     if (c.lines.size() > 30) c.lines.erase(c.lines.begin());
 }
 static uint32_t nextUid = 1;
@@ -200,7 +199,7 @@ static void addPhoto(uint32_t id, uint32_t line, uint32_t photo)
     if (added) uiPhotoAdded(id);
 }
 // Liefert false, wenn das Handy nur dieselbe Mitteilung noch einmal geschickt hat
-static bool chatReceive(int app, uint32_t id, String name, String text, bool canReply, uint32_t line)
+static bool chatReceive(int app, uint32_t id, String name, String text, bool canReply, uint32_t line, time_t at)
 {
     name.replace('\n', ' ');
     name.trim();
@@ -214,10 +213,11 @@ static bool chatReceive(int app, uint32_t id, String name, String text, bool can
         }
     if (!c.uid) c.uid = nextUid++;
     bool repeated = !c.lines.empty() && c.lines.back().text == text && (c.id == id || c.lines.back().mine);
-    if (line && !c.lines.empty() && !c.lines.back().mine) repeated = c.lines.back().id == line;     // zwei Fotos haben denselben Text
+    if (line && !c.lines.empty() && !c.lines.back().mine) repeated = false;                         // zwei Fotos haben denselben Text
+    for (const ChatLine &l : c.lines) if (line && !l.mine && l.id == line) repeated = true;         // auch nach einer eigenen Antwort nicht wieder ungelesen
     c.id = id;
     if (canReply && !c.saved) c.saved = contactSave(app, name);        // nur echte Chats, keine Hinweise wie "Backup läuft"
-    if (!repeated) { chatAppend(c, text, false, line); c.unread++; }
+    if (!repeated) { chatAppend(c, text, false, line, "", at); c.unread++; }
     state.chats.insert(state.chats.begin(), c);
     if (state.chats.size() > 20) state.chats[20].lines.clear();     // Verlauf nur für die letzten 20
     if (state.chats.size() > MAX_CONTACTS) state.chats.pop_back();
@@ -236,13 +236,6 @@ void gbSetTime(const std::string &line)
     }
 }
 static bool isMaps(Fields &f) { return f["src"] == "Maps" || f["src"] == "Google Maps"; }
-bool gbIsMessage(const std::string &line)
-{
-    size_t g = line.find("GB(");
-    if (g == std::string::npos) return false;
-    Fields f = parseObject(line, g + 3);
-    return f["t"] == "notify" && !isMaps(f);
-}
 
 void gbHandleLine(const std::string &line)
 {
@@ -272,9 +265,11 @@ void gbHandleLine(const std::string &line)
         bool fresh = true, chat = app != APP_NONE && title.length() && !title.startsWith("WhatsApp") && title != "Signal";
         state.messages.insert(state.messages.begin(), { id, f["src"], title, f["body"], chat, !chat });
         if (state.messages.size() > 20) state.messages.pop_back();
+        time_t at = strtoul(f["when"].c_str(), nullptr, 10);       // von der Uhr verschlafen: die Zeit von damals
+        if (at < 1700000000 || at > time(nullptr)) at = 0;
         if (chat)
             fresh = chatReceive(app, id, title, f["body"].length() ? f["body"] : String("(Emoji, Bild oder Sprachnachricht)"),
-                                f["reply"] == "true", strtoul(f["at"].c_str(), nullptr, 10));
+                                f["reply"] == "true", strtoul(f["at"].c_str(), nullptr, 10), at);
         uiMessagesChanged();
         if (fresh) uiNewMessage();
     } else if (type == "notify-") {

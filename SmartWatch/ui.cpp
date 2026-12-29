@@ -528,12 +528,15 @@ static void showChat(uint32_t uid)
     button(r, "Zurück", onClose, nullptr, 150);
     lv_obj_update_layout(o);
     if (last) lv_obj_scroll_to_view(last, LV_ANIM_OFF);
-    if (c->unread) { c->unread = 0; uiMessagesChanged(); }
+    bool fresh = c->unread;
+    c->unread = 0;
+    for (Message &m : state.messages) if (m.id == c->id && m.unread) { m.unread = false; fresh = true; }
+    if (fresh) uiMessagesChanged();
 }
 static void showMessage(const Message &m)
 {
-    if (Chat *c = findChatById(m.id)) { showChat(c->uid); return; }
-    for (Message &x : state.messages) if (x.id == m.id) x.unread = false;
+    if (Chat *c = m.chat ? findChatById(m.id) : nullptr) { showChat(c->uid); return; }
+    for (Message &x : state.messages) if (x.id == m.id && x.unread) { x.unread = false; uiMessagesChanged(); }
     openChat = 0;
     openId = m.id;
     lv_obj_t *o = openOverlay(m.src.length() ? m.src.c_str() : "Nachricht");
@@ -548,7 +551,7 @@ static void showMessage(const Message &m)
 static void onOpenMessage(lv_event_t *e)
 {
     uint32_t id = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
-    for (const Message &m : state.messages) if (m.id == id) { showMessage(m); uiMessagesChanged(); return; }
+    for (const Message &m : state.messages) if (m.id == id) { showMessage(m); return; }
     closeOverlay();                                               // inzwischen am Handy gelöscht
 }
 static void onOthers(lv_event_t *)                               // Mitteilungen von allen anderen Apps
@@ -635,13 +638,13 @@ void uiNewMessage()
 {
     vibrate(VIB_MESSAGE);
     if (lockActive()) return lockNews();          // nur der Hinweis, ohne Name und Text
-    if (!settings.popup) return;
-    uiWake();
-    // Ist genau dieser Chat offen, die neue Nachricht dort anzeigen
+    // Ist genau dieser Chat offen, die neue Nachricht dort anzeigen, auch ohne „Nachrichten anzeigen“
     if (overlay && overlay == chatOverlay && !state.messages.empty()) {
         Chat *c = findChatById(state.messages.front().id);
-        if (c && c->uid == openChat) { showChat(openChat); return; }
+        if (c && c->uid == openChat) { uiWake(); showChat(openChat); return; }
     }
+    if (!settings.popup) return;
+    uiWake();
     // Eine geöffnete Tastatur oder ein Anruf wird nicht überschrieben
     if (!overlay && !state.messages.empty()) showMessage(state.messages.front());
 }
@@ -1986,7 +1989,7 @@ static void tick(lv_timer_t *)
     }
     if (announce) {
         vibrate(VIB_SHORT);
-        wrapped(openOverlay("Tiefschlaf"), "Zum Aufwecken BOOT 3 Sekunden lang drücken.\n\nAlle 30 Minuten schaut die Uhr kurz nach neuen Nachrichten.");
+        wrapped(openOverlay("Tiefschlaf"), "Zum Aufwecken BOOT 3 Sekunden lang drücken.\n\nNachrichten holt die Uhr erst dann.");
         overlayLocked = true;
     }
     if (!sleepAt) lockTick();                               // zuletzt: liegt über allem, was gerade aufging

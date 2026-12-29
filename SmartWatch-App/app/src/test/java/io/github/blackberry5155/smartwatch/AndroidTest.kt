@@ -52,7 +52,7 @@ class AndroidTest {
         val first = image(1200, 900); post(signal, chatWith(0L to first))
         wait { messages.flush(); sent.size == 2 }
         assertTrue(sent[0], sent[0].contains("\"body\":\"Foto\"")); assertTrue(sent[1], sent[1].startsWith("GB({\"t\":\"photo\""))
-        assertEquals(field(sent[0], "at"), field(sent[1], "at")); assertEquals(field(sent[0], "id"), field(sent[1], "id"))
+        assertEquals(now / 1000, field(sent[0], "when")); assertEquals(field(sent[0], "at"), field(sent[1], "at")); assertEquals(field(sent[0], "id"), field(sent[1], "id"))
         // zwei auf einmal gehören zu derselben Zeile; das alte kommt nicht noch einmal
         post(signal, chatWith(0L to first, 10L to image(300, 200), 20L to image(100, 4000)))
         wait { messages.flush(); sent.size == 5 }

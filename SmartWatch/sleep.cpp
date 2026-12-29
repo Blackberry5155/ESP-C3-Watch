@@ -1,5 +1,5 @@
-// Tiefschlaf: alles aus. Nur BOOT (3 s halten) startet die Uhr wieder; alle 30 Minuten fragt sie kurz das Handy ab.
-// Ist ein Wecker fällig, startet sie von selbst.
+// Tiefschlaf: alles aus. Nur BOOT (3 s halten) startet die Uhr wieder, oder ein fälliger Wecker.
+// Nachrichten holt sie erst danach; so lange hebt das Handy sie auf.
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
@@ -9,51 +9,13 @@
 #include "app.h"
 
 static const gpio_num_t BOOT = GPIO_NUM_0, MOTOR = GPIO_NUM_18;
-static const int CHECK_EVERY = 30 * 60;           // Sekunden
-static const uint32_t FIND_PHONE = 60000, MAX_CHECK = 90000, QUIET = 10000;     // Millisekunden
+static const long RETIME = 30 * 60;               // Sekunden
 
 // Dieser Speicher bleibt im Tiefschlaf erhalten
-RTC_DATA_ATTR static bool startNow = false, wantVibration = true;
-RTC_DATA_ATTR static time_t nextCheck = 0;
-RTC_DATA_ATTR static uint16_t used = 0;
-RTC_DATA_ATTR static char stash[6000];            // Mitteilungen: Uhrzeit, Länge, Zeile vom Handy
+RTC_DATA_ATTR static bool wantVibration = true;
 // Übersteht auch einen Neustart oder Absturz; nach dem Einschalten steht Zufälliges darin, darum die Kennzahlen
 enum : uint32_t { WANTED = 0x5C81AF01, ASLEEP = 0x5C81AF02, CAUSE = 0x5C81B000 };
 RTC_NOINIT_ATTR static uint32_t plan, retries, planVibration, planAlarm, planQuiet, step, since, firstReset;       // planAlarm: Zeit des nächsten Weckers, 0 = keiner
-struct Head { uint32_t at; uint16_t length; } __attribute__((packed));
-
-static void keep(const std::string &line)
-{
-    size_t need = sizeof(Head) + line.size();
-    if (need > sizeof(stash)) return;
-    while (used + need > sizeof(stash)) {         // älteste verwerfen
-        Head h;
-        memcpy(&h, stash, sizeof(h));
-        size_t drop = sizeof(h) + h.length;
-        used -= drop;
-        memmove(stash, stash + drop, used);
-    }
-    Head h = { (uint32_t)time(nullptr), (uint16_t)line.size() };
-    memcpy(stash + used, &h, sizeof(h));
-    memcpy(stash + used + sizeof(h), line.data(), line.size());
-    used += need;
-}
-
-void sleepShowMissed()
-{
-    Settings before = settings;
-    settings.vibration = settings.popup = false;  // hat schon vibriert
-    for (size_t pos = 0; pos < used;) {
-        Head h;
-        memcpy(&h, stash + pos, sizeof(h));
-        chatTime = h.at;
-        gbHandleLine(std::string(stash + pos + sizeof(h), h.length));
-        pos += sizeof(h) + h.length;
-    }
-    chatTime = 0;
-    used = 0;
-    settings = before;
-}
 
 // gpio_wakeup_enable() stellt die Taste auf „meldet, solange gedrückt“. Das übersteht einen Neustart, und pinMode()
 // schaltet daraus eine Unterbrechung ein: Wer BOOT hielt, legte damit einen Kern lahm, bis der Wachhund neu startete
@@ -66,7 +28,7 @@ void bootPinBegin()
 
 // Für die Fehlersuche: „step“ sagt, wie weit das Einschlafen kam, „since“, wann es begann
 static const char *woke = nullptr;                // so kam die Uhr aus dem Tiefschlaf
-static void powerDown(uint64_t us)
+static void powerDown(uint64_t us)                // 0 = ohne Timer
 {
     plan = ASLEEP;
     digitalWrite(MOTOR, LOW);
@@ -74,19 +36,17 @@ static void powerDown(uint64_t us)
     rtc_gpio_pullup_en(BOOT);
     rtc_gpio_pulldown_dis(BOOT);
     esp_sleep_enable_ext0_wakeup(BOOT, 0);
-    esp_sleep_enable_timer_wakeup(us);
+    if (us) esp_sleep_enable_timer_wakeup(us);
     Serial.flush();
     if (step == 6) step = 7;
     esp_deep_sleep_start();
 }
-static void sleepUntilCheck()
+// Ohne Wecker weckt nur die Taste. Mit Wecker wacht sie zwischendurch für einen Augenblick auf, ohne Bluetooth: Der
+// Taktgeber im Tiefschlaf ist ungenau und wird bei jedem Einschlafen neu vermessen, sonst klingelte sie falsch
+static void sleepOn()
 {
-    long left = constrain((long)(nextCheck - time(nullptr)), 1L, (long)CHECK_EVERY);
-    if (planAlarm) {
-        long ring = max((long)(planAlarm - time(nullptr)), 1L);
-        if (ring < left + 120) left = ring;       // so kurz vor dem Wecker das Handy nicht mehr fragen
-    }
-    powerDown(left * 1000000ULL);
+    if (!planAlarm) powerDown(0);
+    powerDown(constrain((long)(planAlarm - time(nullptr)), 1L, RETIME) * 1000000ULL);
 }
 
 static bool alarmDue() { return planAlarm && time(nullptr) >= (time_t)planAlarm - 2; }
@@ -98,44 +58,8 @@ static bool bootHeld()                            // 3 s am Stück gedrückt?
     return true;
 }
 
-static uint32_t lastLine = 0;
-static bool found = false;
-static void onLine(const std::string &line)
-{
-    lastLine = millis();
-    gbSetTime(line);
-    if (line.rfind("GB({\"t\":\"photo\"", 0) == 0) keep(line);        // gehört zu einer Nachricht davor
-    if (!gbIsMessage(line)) return;
-    keep(line);
-    if (!found) vibrate(VIB_MESSAGE);
-    found = true;
-}
-
-static void checkPhone()
-{
-    setCpuFrequencyMhz(80);
-    batteryBeginAlone();
-    bleShortVisit = true;
-    bleBegin();
-    uint32_t start = millis(), low = 0;
-    bool was = false;
-    while (millis() - start < MAX_CHECK) {
-        blePoll(onLine);
-        bool now = bleConnected();
-        if (now && !was) lastLine = millis();
-        was = now;
-        if (now ? millis() - lastLine > QUIET : millis() - start > FIND_PHONE) break;
-        if (digitalRead(BOOT)) low = 0;
-        else if (!low) low = millis();
-        else if (millis() - low > BOOT_HOLD_MS) { startNow = true; break; }
-        delay(10);
-    }
-    delay(1500);                                  // Vibration fertig werden lassen
-    bleEnd();
-}
-
 // Kein Aufwachen, sondern ein Neustart. Gehört die Uhr in den Tiefschlaf, dann jetzt: So kommt sie auch dann hinein,
-// wenn beim Abschalten oder bei einer Kontrolle etwas abstürzt
+// wenn beim Abschalten etwas abstürzt
 static bool failed = false;
 static void afterRestart(int reason)
 {
@@ -146,12 +70,11 @@ static void afterRestart(int reason)
     if (was == WANTED) retries = 0;
     else if (++retries > 3) return;               // klappt nicht: lieber eine Uhr, die läuft
     wantVibration = planVibration != 0;
-    nextCheck = time(nullptr) + CHECK_EVERY;
     pinMode(MOTOR, OUTPUT);
     firstReset = CAUSE + reason;
     bootPinBegin();                               // noch gedrückt? Sonst weckte die Taste sofort wieder
     for (uint32_t start = millis(); !digitalRead(BOOT) && millis() - start < 20000;) delay(10);
-    sleepUntilCheck();
+    sleepOn();
 }
 void sleepResume()
 {
@@ -160,24 +83,19 @@ void sleepResume()
     retries = 0;
     rtc_gpio_deinit(BOOT);
     bootPinBegin();
-    if (startNow) { startNow = false; plan = 0; woke = "Taste bei Kontrolle"; return; }   // während der Kontrolle geweckt: jetzt normal starten
     if (alarmDue()) { alarmSince(planAlarm - 1); plan = 0; woke = "Wecker"; return; }        // normal starten, klingeln tut alarm.cpp
-    settings.vibration = wantVibration;
-    settings.quiet = planQuiet >> 31;
-    settings.quietFrom = planQuiet >> 16 & 0x7FFF;
-    settings.quietTo = planQuiet & 0xFFFF;
-    vibrateBegin();
-    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
-        checkPhone();
-        nextCheck = time(nullptr) + CHECK_EVERY;
-        if (startNow) { vibrate(VIB_SHORT); delay(200); powerDown(1000); }
-    } else if (bootHeld()) {
+    if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER && bootHeld()) {
+        settings.vibration = wantVibration;
+        settings.quiet = planQuiet >> 31;
+        settings.quietFrom = planQuiet >> 16 & 0x7FFF;
+        settings.quietTo = planQuiet & 0xFFFF;
+        vibrateBegin();
         vibrate(VIB_SHORT);
         plan = 0;
         woke = "Taste";
         return;
     }
-    sleepUntilCheck();
+    sleepOn();
 }
 
 void sleepPlan()
@@ -237,8 +155,6 @@ void sleepNow(void (*screenPower)(bool))
     step = 5;
     SD_MMC.end();
     step = 6;
-    startNow = false;
     retries = 0;
-    nextCheck = time(nullptr) + CHECK_EVERY;
-    sleepUntilCheck();
+    sleepOn();
 }

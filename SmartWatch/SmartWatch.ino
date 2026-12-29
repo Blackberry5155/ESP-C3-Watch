@@ -80,22 +80,6 @@ static void batteryTimer(lv_timer_t *)
     else if (v < 20 && !warned) warned = vibrate(VIB_BATTERY);
 }
 
-void batteryBeginAlone()
-{
-    i2c_master_bus_config_t cfg = {};
-    cfg.i2c_port = 0;
-    cfg.sda_io_num = GPIO_NUM_15;
-    cfg.scl_io_num = GPIO_NUM_14;
-    cfg.clk_source = I2C_CLK_SRC_DEFAULT;
-    cfg.glitch_ignore_cnt = 7;
-    cfg.flags.enable_internal_pullup = true;
-    i2c_master_bus_handle_t bus;
-    if (i2c_new_master_bus(&cfg, &bus) != ESP_OK) return;
-    pmuBegin();
-    pmuRailOn(3);
-    batteryTimer(nullptr);
-}
-
 void setup()
 {
     Serial.begin(115200);
@@ -125,7 +109,6 @@ void setup()
     micRest();                                    // stehen nach dem Einschalten nicht von selbst still
     playerRest();
     uiBegin(screenPower, brightness);
-    sleepShowMissed();
     lvgl_port_unlock();
 
     bleBegin();

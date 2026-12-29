@@ -34,19 +34,19 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 - Sobald das Display aus ist, schläft die Uhr und trennt Bluetooth. BOOT weckt sie sofort, das Handy ist nach einigen Sekunden wieder verbunden, am schnellsten bei geöffneter App. Verlauf, Timer und Schritte laufen weiter.
 - Alle 5 Minuten verbindet sie sich kurz und vibriert, wenn es neue Nachrichten gibt.
 - **Ruhezeit** (Handy-App unter **Anpassen** oder an der Uhr unter **Einstellungen**, ab Firmware 2.6.0): Dann schaut sie nur alle 30 Minuten nach und vibriert nicht für Nachrichten. Wecker, Timer und Anrufe melden sich trotzdem.
-- **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 5 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 15 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
+- **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 10 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 20 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
 - Navigationsansagen, Musikanzeige, Tempo und **Uhr suchen** gehen nur bei eingeschaltetem Display.
 - Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild, ein Foto oder eine Datei übertragen wird, Musik aus ihrem Lautsprecher läuft, das Mikrofon aufnimmt, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
 
 ### Tiefschlaf
 - **Einschlafen:** BOOT halten. Nach 1 Sekunde steht „Weiter halten“, nach 3 Sekunden „Tiefschlaf“: dann loslassen. **Aufwecken:** wieder 3 Sekunden halten; die Uhr startet dann neu.
 - Im Tiefschlaf ist alles aus ausser dem Wecker: keine Anrufe, kein Timer, keine Schritte. Der bisherige Chatverlauf geht verloren, die Kontakte bleiben.
-- Alle 30 Minuten verbindet sich die Uhr für höchstens 1½ Minuten mit dem Handy und vibriert, wenn es neue Mitteilungen gibt. Diese stehen nach dem Aufwecken unter Nachrichten.
-- Die Handy-App hebt dafür die 10 neuesten Mitteilungen auf.
+- Die Uhr verbindet sich nicht und vibriert nicht für Nachrichten (ab Firmware 2.18.0, vorher alle 30 Minuten). Das spart am meisten Akku.
+- Die Handy-App hebt die neuesten Mitteilungen auf und schickt sie, sobald die Uhr wieder an und verbunden ist. Ab App 1.16.0 steht dabei die Uhrzeit, zu der sie kamen.
 
 Stürzt die Uhr ab oder hängt sie, startet sie neu und meldet es der App. Unter **Einstellungen → Protokoll teilen** steht dann eine Zeile mit „Start:“.
 
-Fällt der Akku unter 20 %, vibriert die Uhr einmalig viermal, nach dem Laden beim nächsten Mal wieder (im Tiefschlaf bei der Kontrolle).
+Fällt der Akku unter 20 %, vibriert die Uhr einmalig viermal, nach dem Laden beim nächsten Mal wieder (nicht im Tiefschlaf).
 Bei Nachrichten, Anrufen, Timer, Navigationsanweisungen, Tagesziel und Handysuche vibriert die Uhr (abschaltbar unter **Einstellungen → Vibration**). Dafür muss ein Vibrationsmotor an den Lötpunkten P1/P2 angeschlossen sein.
 Einstellungen liegen in `/smartwatch.cfg` auf der SD-Karte.
 
@@ -148,7 +148,7 @@ Fast alles davon steht auch an der Uhr unter **Einstellungen**. Eigene Fotos, fr
 
 ## Sperre
 In der Handy-App auf der Seite **Uhr** (ab Firmware 2.6.0). Zuerst eine PIN mit 4 bis 8 Ziffern festlegen, dann gibt es zwei Schalter:
-- **Uhr jetzt sperren:** gesperrt, bis du es ausschaltest oder die PIN an der Uhr eingibst. Schläft die Uhr, gilt es ab der nächsten Verbindung, meist innert 5 Minuten, in Ruhezeit und Tiefschlaf innert 30.
+- **Uhr jetzt sperren:** gesperrt, bis du es ausschaltest oder die PIN an der Uhr eingibst. Schläft die Uhr, gilt es ab der nächsten Verbindung, meist innert 5 Minuten, in der Ruhezeit innert 30, im Tiefschlaf erst nach dem Aufwecken.
 - **Bei jedem Einschalten sperren:** Nach jedem Einschalten des Displays verlangt die Uhr die PIN.
 
 Gesperrt bleiben Zifferblatt, Wecker und Licht benutzbar. Neue Nachrichten und Anrufe meldet die Uhr ohne Namen und Text; annehmen geht erst nach der PIN. Nach fünf falschen Eingaben wartet sie 30 Sekunden, danach jedes Mal doppelt so lange, höchstens 32 Minuten.

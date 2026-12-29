@@ -223,4 +223,4 @@ private val LONG = DateTimeFormatter.ofPattern("d. MMM yyyy", Locale.GERMAN)
         drawCircle(colors.primary, 4.dp.toPx(), Offset(x(p.minute), y(p.percent)))
     }
 }
-private const val GAP = 6 * 60L                                              // Minuten; im Tiefschlaf misst die Uhr alle 30
+private const val GAP = 14 * 60L                                             // Minuten; im Tiefschlaf misst die Uhr nicht, eine Nacht soll keine Lücke geben
