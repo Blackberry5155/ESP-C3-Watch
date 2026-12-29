@@ -642,10 +642,14 @@ static lv_disp_t *display_init(LCD *lcd)
 
 static SemaphoreHandle_t touch_detected;
 
+static bool two_fingers = false;
+static lv_point_t second_finger;
+bool touchSecond(lv_point_t &point) { point = second_finger; return two_fingers; }
+
 static void touchpad_read(lv_indev_drv_t *indev_drv, lv_indev_data_t *data)
 {
     Touch *tp = (Touch *)indev_drv->user_data;
-    TouchPoint point;
+    TouchPoint points[2];
     data->state = LV_INDEV_STATE_RELEASED;
 
     /* if we are interrupt driven wait for the ISR to fire */
@@ -654,10 +658,12 @@ static void touchpad_read(lv_indev_drv_t *indev_drv, lv_indev_data_t *data)
     }
 
     /* Read data from touch controller */
-    int read_touch_result = tp->readPoints(&point, 1, 0);
+    int read_touch_result = tp->readPoints(points, 2, 0);
+    two_fingers = read_touch_result > 1;
     if (read_touch_result > 0) {
-        data->point.x = point.x;
-        data->point.y = point.y;
+        data->point.x = points[0].x;
+        data->point.y = points[0].y;
+        if (two_fingers) second_finger = { (lv_coord_t)points[1].x, (lv_coord_t)points[1].y };
         data->state = LV_INDEV_STATE_PRESSED;
     }
 }

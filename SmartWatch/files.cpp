@@ -51,10 +51,13 @@ static unsigned ticket = 0;                       // nur das zuletzt verlangte B
 static String wantedPicture;
 static uint8_t *wantedData = nullptr;             // oder ein Bild aus dem Speicher
 static size_t wantedSize;
+static bool wantedLarge = false;                  // zum Vergrössern: mit so vielen Bildpunkten wie möglich
 static lv_obj_t *pictureLabel;                    // steht da, bis das Bild kommt
 bool filesDecoding() { return decoding || songsSearching(); }
 
 struct Picture { uint8_t *pixels = nullptr; int w = 0, h = 0; const char *error = nullptr; };
+struct Shown { lv_img_dsc_t image; String path; Picture large; bool asked; };       // path: leer = Foto vom Handy
+static Shown *shown;                              // das Bild, das man gerade sieht
 // step: Bytes pro Bildpunkt der Quelle (2 = RGB565 mit dem höheren Byte zuerst). turn: 3, 6 oder 8 wie im Exif-Feld
 static void shrink(Picture &out, const uint8_t *in, int w, int h, int step, int turn, int maxW, int maxH)
 {
@@ -137,7 +140,46 @@ static void decode(Picture &out, const uint8_t *data, size_t size, int maxW, int
     } else if (size == 410 * 502 * 2) shrink(out, data, 410, 502, 2, 1, maxW, maxH);      // Hintergrundbild der Uhr
     else out.error = CANNOT;
 }
-static Picture decodePicture(const String &path)
+static const uint32_t LARGE = 1000000;            // so viele Bildpunkte, gleich in Photos.kt
+static uint8_t *room(uint64_t dots)               // Übergänge und Nachrichten brauchen auch noch Platz
+{
+    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > dots * 2 + 700000 ? (uint8_t *)ps_malloc(dots * 2) : nullptr;
+}
+static void decodeLarge(Picture &out, const uint8_t *data, size_t size)
+{
+    if (size < 4 || data[0] != 0xFF || data[1] != 0xD8) return decode(out, data, size, 1000, 1000);
+    esp_jpeg_image_cfg_t cfg = {};
+    cfg.indata = (uint8_t *)data;
+    cfg.indata_size = size;
+    cfg.out_format = JPEG_IMAGE_FORMAT_RGB565;
+    cfg.flags.swap_color_bytes = 1;
+    esp_jpeg_image_output_t info = {};
+    if (esp_jpeg_get_image_info(&cfg, &info) != ESP_OK) { out.error = CANNOT; return; }
+    for (int by = 0; by <= 3 && !out.pixels; by++) {
+        const uint64_t dots = (uint64_t)(info.width >> by) * (info.height >> by);
+        if (!dots || dots > LARGE || max(info.width, info.height) >> by > 16000) continue;      // zoom.cpp rechnet mit 15 Bit
+        out.pixels = room(dots);
+        cfg.out_scale = (esp_jpeg_image_scale_t)by;
+        cfg.outbuf_size = dots * 2;
+    }
+    cfg.outbuf = out.pixels;
+    if (!out.pixels) { out.error = TOO_BIG; return; }
+    if (esp_jpeg_decode(&cfg, &info) != ESP_OK) { out.error = CANNOT; return; }
+    out.w = info.width;
+    out.h = info.height;
+    const int turn = exifTurn(data, size);
+    if (turn != 3 && turn != 6 && turn != 8) return;
+    uint16_t *turned = (uint16_t *)room(out.w * out.h);
+    if (!turned) { out.error = TOO_BIG; return; }
+    const uint16_t *in = (const uint16_t *)out.pixels;
+    const int w = out.w, h = out.h;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        turned[turn == 3 ? (h - 1 - y) * w + w - 1 - x : turn == 6 ? x * h + h - 1 - y : (w - 1 - x) * h + y] = in[y * w + x];
+    free(out.pixels);
+    out.pixels = (uint8_t *)turned;
+    if (turn != 3) { out.w = h; out.h = w; }
+}
+static Picture decodePicture(const String &path, bool large)
 {
     Picture out;
     File f;
@@ -149,26 +191,56 @@ static Picture decodePicture(const String &path)
     const bool ok = f.read(data, size) == size;
     f.close();
     if (!ok) out.error = "Die Datei lässt sich nicht lesen.";
+    else if (large) decodeLarge(out, data, size);
     else decode(out, data, size, PIC_W, PIC_H);
     free(data);
     return out;
 }
-struct Job { String path; unsigned ticket; uint8_t *data; size_t size; };
+static void onPicture(lv_event_t *e)              // angetippt
+{
+    Shown *s = (Shown *)lv_event_get_user_data(e);
+    lv_point_t p;
+    lv_area_t a;
+    if (s != shown || !lv_indev_get_act()) return;
+    lv_indev_get_point(lv_indev_get_act(), &p);
+    lv_obj_get_coords(lv_event_get_target(e), &a);
+    const bool sharp = s->large.pixels;
+    zoomOpen({ sharp ? s->large.pixels : s->image.data, sharp ? s->large.w : s->image.header.w, sharp ? s->large.h : s->image.header.h },
+             (float)(p.x - a.x1) / lv_area_get_width(&a), (float)(p.y - a.y1) / lv_area_get_height(&a));
+    if (sharp || s->asked) return;
+    if (s->path.length()) { wantedPicture = s->path; wantedLarge = s->asked = true; }
+    else if (!photoWantLarge()) return;           // kommt es nicht an, versucht es das nächste Antippen wieder
+    zoomNote("Wird schärfer...");
+}
+static void showLarge(Picture &p)
+{
+    zoomNote("");
+    shown->asked = true;
+    if (p.error || p.w <= shown->image.header.w) return;          // mehr gibt es nicht
+    shown->large = p;
+    p.pixels = nullptr;
+    zoomSharper({ shown->large.pixels, p.w, p.h });
+}
+struct Job { String path; unsigned ticket; uint8_t *data; size_t size; bool large; };
 static void pictureTask(void *arg)
 {
     Job *job = (Job *)arg;
     Picture p;
-    if (!job->data) p = decodePicture(job->path);
+    if (!job->data) p = decodePicture(job->path, job->large);
     else {
-        decode(p, job->data, job->size, PHOTO_W, PHOTO_H);
+        if (job->large) decodeLarge(p, job->data, job->size);
+        else decode(p, job->data, job->size, PHOTO_W, PHOTO_H);
         free(job->data);
         if (p.error) p.error = "Das Foto lässt sich nicht anzeigen.";
     }
     lvgl_port_lock(-1);
-    if (job->ticket == ticket && pictureLabel) {
+    if (job->large) { if (job->ticket == ticket && shown) showLarge(p); }
+    else if (job->ticket == ticket && pictureLabel) {
         if (p.error) lv_label_set_text(pictureLabel, p.error);
         else {
-            lv_img_dsc_t *image = new lv_img_dsc_t();
+            shown = new Shown();
+            shown->path = job->path;
+            lv_img_dsc_t *image = &shown->image;
             image->header.cf = LV_IMG_CF_TRUE_COLOR;
             image->header.w = p.w;
             image->header.h = p.h;
@@ -179,11 +251,16 @@ static void pictureTask(void *arg)
             lv_img_set_src(o, image);
             lv_obj_move_to_index(o, lv_obj_get_index(pictureLabel));
             lv_obj_add_event_cb(o, [](lv_event_t *e) {
-                lv_img_dsc_t *image = (lv_img_dsc_t *)lv_event_get_user_data(e);
-                lv_img_cache_invalidate_src(image);
-                free((void *)image->data);
-                delete image;
-            }, LV_EVENT_DELETE, image);
+                Shown *s = (Shown *)lv_event_get_user_data(e);
+                if (s == shown) { shown = nullptr; photoDropLarge(); }
+                lv_img_cache_invalidate_src(&s->image);
+                free((void *)s->image.data);
+                free(s->large.pixels);
+                delete s;
+            }, LV_EVENT_DELETE, shown);
+            lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(o, onPicture, LV_EVENT_CLICKED, shown);
+            lv_obj_move_to_index(label(lv_obj_get_parent(o), "Antippen zum Vergrössern", &font_de_20, GREY), lv_obj_get_index(o) + 1);
             lv_obj_del(pictureLabel);
         }
     }
@@ -196,6 +273,9 @@ static void pictureTask(void *arg)
 lv_obj_t *pictureBegin(lv_obj_t *parent, const char *text)
 {
     ticket++;
+    shown = nullptr;
+    photoDropLarge();
+    wantedLarge = false;
     wantedPicture = "";
     free(wantedData);
     wantedData = nullptr;
@@ -204,10 +284,12 @@ lv_obj_t *pictureBegin(lv_obj_t *parent, const char *text)
     return pictureLabel;
 }
 void pictureData(uint8_t *data, size_t size) { free(wantedData); wantedData = data; wantedSize = size; }
+void pictureLarge(uint8_t *data, size_t size) { pictureData(data, size); wantedLarge = true; }
 void pictureTick()                                // immer nur eines aufs Mal
 {
     if ((!wantedPicture.length() && !wantedData) || decoding) return;
-    Job *job = new Job{ wantedPicture, ticket, wantedData, wantedSize };
+    Job *job = new Job{ wantedPicture, ticket, wantedData, wantedSize, wantedLarge };
+    wantedLarge = false;
     wantedPicture = "";
     wantedData = nullptr;
     decoding = true;
@@ -338,6 +420,9 @@ static void showFile()
     lv_obj_t *o = openOverlay(kind == K_PICTURE ? "Bild" : take ? "Aufnahme" : kind != K_OTHER ? "Musik" : used ? "Text" : "Datei");
     takeEnd();
     ticket++;
+    shown = nullptr;
+    photoDropLarge();
+    wantedLarge = false;
     wantedPicture = "";
     phoneText = "";
     askedAt = 0;

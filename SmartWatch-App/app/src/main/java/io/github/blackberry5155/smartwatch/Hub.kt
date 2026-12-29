@@ -177,7 +177,7 @@ object Hub : BleLink.Events {
             "log" -> Log.add("Uhr: ${j.optString("m").take(400)}")
             "status" -> if (j.has("bat")) watch.value = watch.value.copy(battery = j.getInt("bat"))
             "notify" -> if (action == "REPLY") messages.reply(j.getLong("id"), j.getString("msg")) else messages.dismiss(j.getLong("id"))
-            "photo" -> photos.show(j.getLong("id"))
+            "photo" -> photos.show(j.getLong("id"), j.optBoolean("big"))
             "send" -> outbox.add(j.getLong("id"), j.getString("app"), j.getString("name"), j.getString("msg"))
             "config" -> custom.report(j)
             "apps" -> apps.report(j)

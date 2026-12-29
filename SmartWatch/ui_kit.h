@@ -70,6 +70,15 @@ extern const Tool ALARM_TOOL, SNAKE_TOOL, MERGE_TOOL, TIMERS_TOOL, FILES_TOOL, D
 lv_obj_t *pictureBegin(lv_obj_t *parent, const char *text);
 void pictureData(uint8_t *data, size_t size);     // JPEG oder PNG aus malloc(), wird danach freigegeben
 void pictureTick();
+void pictureLarge(uint8_t *data, size_t size);    // dasselbe Foto in einer grösseren Fassung, zum Vergrössern
+
+// Ein Bild vergrössern (zoom.cpp). Die Bildpunkte (RGB565 wie im Display) gehören dem, der sie gibt, und bleiben, solange overlay bleibt
+struct ZoomPicture { const uint8_t *pixels; int w, h; };
+void zoomOpen(const ZoomPicture &p, float x, float y);       // x, y: die angetippte Stelle, 0 bis 1
+void zoomSharper(const ZoomPicture &p);           // dasselbe Bild mit mehr Bildpunkten
+void zoomNote(const char *text);
+bool zoomClose();                                 // false = es war nicht offen
+bool zoomPinched();                               // zwei Finger: das ist kein Wischen
 
 // Die Seite einer Datei (files.cpp); fileShowTick() ruft die App auf, aus der sie kommt
 void fileShow(const String &path, uint32_t size, uint32_t time);
@@ -83,6 +92,8 @@ bool songsSearching();
 // Fotos aus Nachrichten (photo.cpp)
 void photoShow(lv_obj_t *parent, uint32_t id);
 void photoTick();
+bool photoWantLarge();                            // das offene Foto grösser holen; false = geht gerade nicht
+void photoDropLarge();
 
 // Wecker (alarm.cpp)
 void alarmTick();                                 // aus tick()

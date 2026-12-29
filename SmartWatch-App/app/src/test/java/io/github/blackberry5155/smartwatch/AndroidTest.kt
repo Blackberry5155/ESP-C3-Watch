@@ -63,6 +63,13 @@ class AndroidTest {
             assertEquals(size, b.width to b.height); assertTrue(shipped[0].second.size < 60_000)
             assertTrue(android.graphics.Color.blue(b.getPixel(100, 100)) > 150)
         }
+        // vergrössert: so scharf wie möglich
+        photos.show(field(sent[1], "p"), true); wait { shipped.size == 2 }
+        val big = android.graphics.BitmapFactory.decodeByteArray(shipped[1].second, 0, shipped[1].second.size)
+        assertEquals(1154 to 866, big.width to big.height)
+        val noise = Bitmap.createBitmap(2000, 2000, Bitmap.Config.ARGB_8888); val r = java.util.Random(1)
+        noise.setPixels(IntArray(4_000_000) { r.nextInt() or (0xFF shl 24) }, 0, 2000, 0, 0, 2000, 2000)
+        assertTrue(Photos.large(noise).size < 400_000)
         broken = true; photos.show(field(sent[1], "p")); wait { sent.size == 6 }; assertTrue(sent[5], sent[5].contains("kam nicht an"))
         photos.show(99); assertTrue(sent[6], sent[6].contains("\"p\":99,\"msg\":\"Das Foto ist nicht mehr da"))
         // kein Bild, und eines, das sich nicht lesen lässt
@@ -84,6 +91,7 @@ class AndroidTest {
     }
     @Test fun `Grösse der Fotos`() {
         assertEquals(362 to 271, Photos.fit(4000, 3000)); assertEquals(300 to 400, Photos.fit(3000, 4000)); assertEquals(200 to 100, Photos.fit(200, 100)); assertEquals(8 to 400, Photos.fit(10, 9000))
+        assertEquals(1000 to 1000, Photos.fitLarge(3000, 3000)); assertEquals(640 to 480, Photos.fitLarge(640, 480)); assertEquals(8000 to 8, Photos.fitLarge(20000, 10))
     }
 
     @Before fun fresh() {

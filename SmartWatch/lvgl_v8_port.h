@@ -169,6 +169,9 @@ bool lvgl_port_lock(int timeout_ms);
  */
 bool lvgl_port_unlock(void);
 
+/* Zweiter Finger bei der letzten Berührung; false = nur einer */
+bool touchSecond(lv_point_t &point);
+
 #ifdef __cplusplus
 }
 #endif

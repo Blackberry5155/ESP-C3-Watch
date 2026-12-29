@@ -1,5 +1,5 @@
 // Fotos aus Nachrichten: Erst wer „Foto ansehen“ antippt, lässt es vom Handy holen. Es kommt verkleinert als JPEG und
-// bleibt nur im Arbeitsspeicher, solange man es ansieht.
+// bleibt nur im Arbeitsspeicher, solange man es ansieht. Vergrössert man es, kommt dasselbe noch einmal mit mehr Bildpunkten.
 #include "lvgl_v8_port.h"
 #include "ui_kit.h"
 
@@ -14,6 +14,8 @@ static uint32_t acked = 0;
 static uint8_t *buffer = nullptr;
 static uint32_t askedAt = 0;
 static lv_obj_t *waiting;
+static uint32_t opened = 0;                       // Nummer des offenen Fotos
+static bool large = false;                        // wanted ist die grössere Fassung davon
 
 bool photoBusy() { return phase != IDLE || wanted; }
 
@@ -56,7 +58,7 @@ void photoPoll()
         bleOtaReport(buffer ? "OK 0" : "ERR Zu wenig Speicher");
     } else if (phase == COMPLETE) {
         lvgl_port_lock(-1);
-        if (incoming == wanted) { wanted = 0; pictureData(buffer, total); }      // gehört jetzt files.cpp
+        if (incoming == wanted) { wanted = 0; (large ? pictureLarge : pictureData)(buffer, total); }      // gehört jetzt files.cpp
         else free(buffer);
         lvgl_port_unlock();
         buffer = nullptr;
@@ -70,17 +72,30 @@ void photoPoll()
 static void fail(const char *text)
 {
     wanted = 0;
-    if (waiting) setText(waiting, text);
+    if (large) zoomNote("");                       // man sieht es ja, nur nicht ganz scharf
+    else if (waiting) setText(waiting, text);
 }
 void photoShow(lv_obj_t *parent, uint32_t id)
 {
+    opened = id;
+    large = false;
     waiting = pictureBegin(parent, "Foto wird geholt...");
-    lv_obj_add_event_cb(waiting, [](lv_event_t *e) { if (lv_event_get_target(e) == waiting) { waiting = nullptr; wanted = 0; } }, LV_EVENT_DELETE, nullptr);
+    lv_obj_add_event_cb(waiting, [](lv_event_t *e) { if (lv_event_get_target(e) == waiting) { waiting = nullptr; if (!large) wanted = 0; } }, LV_EVENT_DELETE, nullptr);
     if (!bleConnected() || !state.phoneApp) return fail("Das Handy ist nicht verbunden.");
     wanted = id;
     askedAt = millis();
     bleSend("{\"t\":\"photo\",\"id\":" + String((unsigned)id) + "}");
 }
+bool photoWantLarge()
+{
+    if (phase != IDLE || wanted || !bleConnected() || !state.phoneApp) return false;
+    large = true;
+    askedAt = millis();
+    wanted = opened;
+    bleSend("{\"t\":\"photo\",\"id\":" + String((unsigned)opened) + ",\"big\":true}");      // eine ältere App schickt nochmals das kleine
+    return true;
+}
+void photoDropLarge() { if (large) wanted = 0; }
 void photoPhoneSays(uint32_t id, const String &text) { if (id && id == wanted) fail(text.c_str()); }
 void photoTick()
 {
@@ -88,7 +103,9 @@ void photoTick()
     if (!wanted) return;
     if (phase == RECEIVING && incoming == wanted) {
         askedAt = millis();
-        setText(waiting, ("Foto wird geladen, " + String((unsigned)(received * 100 / total)) + " %").c_str());
+        const String percent = String((unsigned)(received * 100 / total)) + " %";
+        if (large) zoomNote(("Wird schärfer, " + percent).c_str());
+        else setText(waiting, ("Foto wird geladen, " + percent).c_str());
     } else if (!bleConnected()) fail("Die Verbindung zum Handy ist weg.");
     else if (millis() - askedAt > PATIENCE) fail("Das Handy schickt das Foto nicht. Versuch es noch einmal.");
 }

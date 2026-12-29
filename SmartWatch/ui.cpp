@@ -297,13 +297,13 @@ static void onGesture(lv_event_t *)
     lv_dir_t dir = lv_indev_get_gesture_dir(touch);
     bool side = dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT;
     lv_obj_t *pressed = lv_indev_get_obj_act();
-    if (alarmRinging() || lockActive()) return;
+    if (alarmRinging() || lockActive() || zoomPinched()) return;
     if (pressed && lv_obj_check_type(pressed, &lv_roller_class)) return;
     if (side && pressed && lv_obj_check_type(pressed, &lv_slider_class)) return;     // Regler schieben ist kein Zurückwischen
     if (!overlay && toolVisible() && tool->swipe && tool->swipe(dir)) { lv_indev_wait_release(touch); return; }
     if (overlay) {
         if (overlayLocked || (dir != LV_DIR_BOTTOM && dir != LV_DIR_RIGHT)) return;
-        if (dir == LV_DIR_RIGHT && photoBack()) { lv_indev_wait_release(touch); return; }
+        if (dir == LV_DIR_RIGHT && (zoomClose() || photoBack())) { lv_indev_wait_release(touch); return; }
         nextWay = dir == LV_DIR_RIGHT ? TO_RIGHT : TO_BOTTOM;
         closeOverlay();
         if (dir == LV_DIR_BOTTOM) showPage(T_CLOCK, FROM_TOP);
