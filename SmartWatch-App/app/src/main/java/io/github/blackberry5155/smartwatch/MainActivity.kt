@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
             val look by Hub.custom.state.collectAsState()
             val lock by Hub.lock.state.collectAsState()
             val files by Hub.files.state.collectAsState()
+            val nav by Hub.navigator.state.collectAsState()
             val music by Hub.player.state.collectAsState()
             val speech by Hub.speech.state.collectAsState()
             val update by AppUpdate.state.collectAsState()
@@ -143,7 +144,7 @@ class MainActivity : ComponentActivity() {
                 Main(
                     WatchPage(watch, steps, found, outbox, installed(GADGETBRIDGE), ::search, ::stopSearch, ::pick, Hub::find, Hub.outbox::remove, Hub::pairAgain,
                         LockPage(lock, look.look?.lockWake == true, Hub.lock::setPin, Hub.lock::removePin, Hub.lock::setLost) { on -> Hub.custom.change { it.copy(lockWake = on) } }, look.look?.goal ?: 10000,
-                        FilesPage(files, music, { upload.launch(arrayOf("*/*")) }, Hub.player::toggle, Hub.player::stop, Hub.files)),
+                        FilesPage(files, music, { upload.launch(arrayOf("*/*")) }, Hub.player::toggle, Hub.player::stop, Hub.files), NavPage(nav, Hub.navigator, watch.asleep)),
                     LookPage(watch, look, ownPictures, { withContext(Dispatchers.IO) { Hub.pictures.bitmap(it) } }, Hub.custom::change,
                         { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, ::removePicture, photo, ::crop, { photo = null }),
                     UpdatePage(watch, firmware, releases?.map { it.watch }, releases?.getOrNull()?.branches.orEmpty(), branch,
@@ -179,14 +180,14 @@ class MainActivity : ComponentActivity() {
         steps = listOf(
             Step("Bluetooth", "Verbindet das Handy mit der Uhr und weckt sie bei Anrufen.", all(*bluetooth), act = ask(*bluetooth)),
             Step("Hinweis im Hintergrund", "Zeigt, ob die Uhr verbunden ist.", all(Manifest.permission.POST_NOTIFICATIONS), act = ask(Manifest.permission.POST_NOTIFICATIONS)),
-            Step("Zugriff auf Mitteilungen", "Bringt Nachrichten, Navigation und Musik auf die Uhr.", listeners.contains(packageName), true, open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)),
+            Step("Zugriff auf Mitteilungen", "Bringt Nachrichten und Musik auf die Uhr.", listeners.contains(packageName), true, open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)),
             Step("Bedienungshilfe", "Damit sendet die App neue Nachrichten in WhatsApp und Signal, fragt die Gemini-App und löst die Kamera aus. Sie liest den Bildschirm nur, während ein Auftrag von der Uhr läuft.",
                 ScreenControl.current != null, true, open(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
             Step("Kontakte", "Zeigt auf der Uhr alle Leute mit WhatsApp oder Signal.", all(Manifest.permission.READ_CONTACTS), act = ask(Manifest.permission.READ_CONTACTS)),
             Step("Kalender", "Zeigt auf der Uhr die Termine der nächsten 7 Tage.", all(Manifest.permission.READ_CALENDAR), act = ask(Manifest.permission.READ_CALENDAR)),
             Step("Telefon", "Zeigt Anrufe und nimmt sie von der Uhr aus an.", all(*phone), act = ask(*phone)),
             Step("Mikrofon", "Nötig, damit das Handy die Aufnahme der Uhr in Text umwandeln darf.", all(Manifest.permission.RECORD_AUDIO), act = ask(Manifest.permission.RECORD_AUDIO)),
-            Step("Genauer Standort", "Für Karte, Tacho und Wetter.", allowed(Manifest.permission.ACCESS_FINE_LOCATION), act = ask(*place)),
+            Step("Genauer Standort", "Für Navigation, Karte, Tacho und Wetter.", allowed(Manifest.permission.ACCESS_FINE_LOCATION), act = ask(*place)),
             Step("Ohne Akku-Beschränkung", "Sonst trennt Android die Uhr nach einer Weile.",
                 getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
                 @SuppressLint("BatteryLife")

@@ -7,8 +7,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.util.Base64
 
-/** Abbiegehinweise aus der laufenden Mitteilung von Google Maps. */
+/** Nebenbei: Läuft am Handy Google Maps, zeigt die Uhr auch dessen Hinweise. Die eigene Navigation ([Navigator]) braucht das nicht und geht vor. */
 object Navigation {
+    /** Keine Navigation mehr. */
+    val NONE = Protocol.line("nav", "instr" to "", "distance" to "", "eta" to "", "action" to "", "icon" to "")
     private const val SIZE = 64                  // wie NAV_ICON in der Firmware
     private val DISTANCE = Regex("^([\\d.,]+\\s?(?:km|m|mi|ft|yd))\\b[\\s·:–-]*", RegexOption.IGNORE_CASE)
     private val TIME = Regex("\\b\\d{1,2}:\\d{2}\\b(\\s?[ap]\\.?m\\.?)?", RegexOption.IGNORE_CASE)

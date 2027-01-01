@@ -15,7 +15,7 @@ static lv_obj_t *speedValue, *speedUnit, *speedInfo, *settingsList;
 static float speedMax = 0;
 static void (*setBrightness)(int);
 static const uint32_t CYAN = 0x22E6E0;
-static lv_obj_t *titles[T_COUNT], *navArrow, *navHead, *navIcon, *navInfo;
+static lv_obj_t *titles[T_COUNT], *navArrow, *navHead, *navIcon, *navInfo, *navFind[2], *navMore;
 static lv_obj_t *mapImg, *mapDot, *mapHeading, *mapCredit, *mapZoom[2];
 static lv_point_t headingPts[2];
 static lv_point_t arrowPts[8], headPts[3];
@@ -394,7 +394,7 @@ static Chat *findChatById(uint32_t id)
     for (Chat &c : state.chats) if (c.id == id) return &c;
     return nullptr;
 }
-static bool phoneReady()
+bool phoneReady()
 {
     if (!bleConnected()) uiAlert("Nicht möglich", "Kein Handy verbunden.");
     else if (!state.phoneApp) uiAlert("App fehlt", "Am Handy die SmartWatch-App öffnen und die Uhr dort verbinden. Mit Gadgetbridge geht das nicht.");
@@ -445,7 +445,7 @@ static void onDismiss(lv_event_t *)
 }
 // ---------- WhatsApp und Signal ----------
 static void onChatOpen(lv_event_t *e) { showChat((uint32_t)(uintptr_t)lv_event_get_user_data(e)); }
-static lv_obj_t *entry(lv_obj_t *parent, const String &title, const String &text, bool unread, uint32_t color, lv_event_cb_t cb, uint32_t user)
+lv_obj_t *entry(lv_obj_t *parent, const String &title, const String &text, bool unread, uint32_t color, lv_event_cb_t cb, uint32_t user)
 {
     lv_obj_t *b = lv_btn_create(parent);
     lv_obj_set_size(b, 350, 84);
@@ -705,7 +705,7 @@ void uiCall(const String &cmd, const String &who)
 static void drawArrow(const String &action)
 {
     // Linienzug im Feld 140 x 130, letzter Punkt ist die Pfeilspitze
-    struct Shape { const char *name; int n; lv_point_t p[5]; };
+    struct Shape { const char *name; int n; lv_point_t p[7]; };
     static const Shape SHAPES[] = {
         { "continue",     2, {{70,125},{70,10}} },
         { "left",         3, {{100,125},{100,45},{15,45}} },
@@ -718,10 +718,12 @@ static void drawArrow(const String &action)
         { "right_sharp",  3, {{45,125},{45,30},{110,95}} },
         { "uturn_left",   4, {{105,125},{105,25},{35,25},{35,105}} },
         { "uturn_right",  4, {{35,125},{35,25},{105,25},{105,105}} },
+        { "roundabout",   7, {{78,125},{78,102},{114,76},{112,34},{72,14},{32,34},{28,82}} },
+        { "arrive",       4, {{45,125},{45,15},{115,42},{45,70}} },          // Fahne
     };
     const Shape *s = &SHAPES[0];
     for (const Shape &x : SHAPES) if (action == x.name) s = &x;
-    lv_point_t abs[5];
+    lv_point_t abs[7];
     for (int i = 0; i < s->n; i++) abs[i] = { (lv_coord_t)(36 + s->p[i].x * 0.55f), (lv_coord_t)(52 + s->p[i].y * 0.55f) };
     setLine(navArrow, arrowPts, abs, s->n);
     lv_point_t tip = abs[s->n - 1], from = abs[s->n - 2];
@@ -729,6 +731,7 @@ static void drawArrow(const String &action)
     lv_point_t head[3] = {
         { (lv_coord_t)(tip.x - 20 * cosf(a - 0.75f)), (lv_coord_t)(tip.y - 20 * sinf(a - 0.75f)) }, tip,
         { (lv_coord_t)(tip.x - 20 * cosf(a + 0.75f)), (lv_coord_t)(tip.y - 20 * sinf(a + 0.75f)) } };
+    if (action == "arrive") head[0] = head[2] = tip;
     setLine(navHead, headPts, head, 3);
 }
 void uiNavChanged()
@@ -750,15 +753,17 @@ void uiNavChanged()
         lv_obj_clear_flag(navIcon, LV_OBJ_FLAG_HIDDEN);
     } else lv_obj_add_flag(navIcon, LV_OBJ_FLAG_HIDDEN);
     if (active) drawArrow(state.navAction);
-    lv_label_set_text(navDist, active ? state.navDistance.c_str() : "Navigation");
-    lv_label_set_text(navText, active ? state.navText.c_str() : "Route in Google Maps am Handy starten.");
-    lv_label_set_text(navEta, state.navEta.length() ? ("Ankunft " + state.navEta).c_str() : "");
+    lv_label_set_text(navDist, active ? state.navDistance.c_str() : "");
+    lv_label_set_text(navText, active ? state.navText.c_str() : "");
+    lv_label_set_text(navEta, state.navEta.length() ? ((state.navAction == "arrive" && !state.navDistance.length() ? "" : "Ankunft ") + state.navEta).c_str() : "");
     if (state.navEta.length()) lv_obj_clear_flag(navEta, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(navEta, LV_OBJ_FLAG_HIDDEN);
     static bool wasActive = false;
     static String lastText;
     if (active && !wasActive && !lockActive()) showPage(T_NAV, FROM_BOTTOM);
-    if (active && (!wasActive || state.navText != lastText)) { uiWake(); vibrate(VIB_SHORT); }
+    for (lv_obj_t *o : navFind) if (active) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+    if (active && state.navOwn) lv_obj_clear_flag(navMore, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(navMore, LV_OBJ_FLAG_HIDDEN);
+    if (active && (!wasActive || (state.navOwn ? state.navBuzz : state.navText != lastText))) { uiWake(); vibrate(VIB_SHORT); }
     lastText = state.navText;
     wasActive = active;
 }
@@ -1665,7 +1670,7 @@ struct App { const char *id; int page; const char *name, *icon; uint32_t color; 
 static constexpr App APPS[] = {
     { "messages", T_MESSAGES, "Nachrichten", LV_SYMBOL_ENVELOPE, 0x1F6FEB, "WhatsApp und Signal lesen und schreiben" },
     { "ai", T_AI, "Gemini", nullptr, 0x6A4BD8, "Fragen sprechen oder tippen" },
-    { "nav", T_NAV, "Navigation", LV_SYMBOL_GPS, 0x1E8E4A, "Abbiegehinweise und Karte" },
+    { "nav", T_NAV, "Navigation", LV_SYMBOL_GPS, 0x1E8E4A, "Ziele suchen, Abbiegehinweise und Karte" },
     { "speed", T_SPEED, "Tempo", nullptr, 0xC23B3B, "Tacho mit dem GPS des Handys" },
     { "music", T_MUSIC, "Musik", LV_SYMBOL_AUDIO, 0xD0427F, "Handy steuern oder Lieder von der SD-Karte über die Uhr hören" },
     { "timer", T_TIMER, "Stoppuhr", nullptr, 0xD9822B, "Zeit stoppen" },
@@ -1902,6 +1907,7 @@ void uiBootButton() { bootPressed = true; }
 uint32_t uiQuietFor()
 {
     if (screenOn || bootPressed || bootLong || screenWanted || ringing || alarmRinging() || otaOverlay || aiPhase() != AI_IDLE) return 0;
+    if (state.navOwn && bleConnected()) return 0;          // sonst kämen die Abbiegungen nicht an
     uint32_t quiet = UINT32_MAX;
     if (time_t due = alarmNext()) { time_t rest = due - time(nullptr); quiet = min(quiet, rest > 0 ? (uint32_t)rest * 1000 : 0u); }
     return quiet;
@@ -1924,6 +1930,7 @@ static void tick(lv_timer_t *)
     updateMusic();
     soundTick();
     photoTick();
+    navigateTick();
     int timeout = settings.saver ? min(settings.timeout, 10) : settings.timeout;
     if (backgroundBusy()) uiWake();
     if (otaOverlay) {                                       // Update-Modus: wach bleiben
@@ -2096,6 +2103,11 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     lv_label_set_long_mode(navText, LV_LABEL_LONG_DOT);
     lv_obj_set_size(navText, 254, 54);
     lv_obj_set_pos(navText, 128, 72);
+    for (int i = 0; i < 2; i++) {
+        navFind[i] = button(p, i ? "Meine Ziele" : "Ziel suchen", [](lv_event_t *e) { if (lv_event_get_user_data(e)) navigateList(); else navigateFind(); }, (void *)(intptr_t)i, 176, i ? 0x2A2A2E : 0x1E8E4A);
+        lv_obj_set_height(navFind[i], 64);
+        lv_obj_set_pos(navFind[i], i ? 211 : 23, 62);
+    }
     navInfo = wrapped(p, "", &font_de_20, 0x999999);
     lv_obj_align(navInfo, LV_ALIGN_TOP_MID, 0, 220);
     navEta = label(p, "");
@@ -2115,6 +2127,9 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
         lv_obj_set_pos(b, 344, MAP_Y + 90 + i * 70);
         mapZoom[i] = b;
     }
+    navMore = button(p, LV_SYMBOL_LIST, [](lv_event_t *) { navigateMenu(); }, nullptr, 56);
+    lv_obj_set_height(navMore, 56);
+    lv_obj_set_pos(navMore, 344, MAP_Y + 230);
     mapBegin(mapImg);
     uiMapChanged();
 

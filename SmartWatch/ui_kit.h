@@ -9,6 +9,8 @@ lv_obj_t *page(lv_obj_t *parent, const char *title);     // senkrecht angeordnet
 lv_obj_t *row(lv_obj_t *parent);
 lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font = &font_de_20, uint32_t color = 0xFFFFFF);
 lv_obj_t *box(lv_obj_t *parent, int w, int h, int radius, uint32_t bg, uint32_t border, int borderWidth);
+lv_obj_t *entry(lv_obj_t *parent, const String &title, const String &text, bool unread, uint32_t color, lv_event_cb_t cb, uint32_t user);   // Zeile einer Liste
+bool phoneReady();                                // sonst sagt es, was fehlt
 uint32_t accentColor();
 
 extern lv_obj_t *overlay;                         // liegt über den Seiten; nullptr = keine

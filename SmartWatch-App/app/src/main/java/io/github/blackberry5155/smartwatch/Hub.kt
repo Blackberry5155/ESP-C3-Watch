@@ -66,6 +66,7 @@ object Hub : BleLink.Events {
     lateinit var backup: Backup; private set
     lateinit var player: Player; private set
     lateinit var files: WatchFiles; private set
+    lateinit var navigator: Navigator; private set
     private lateinit var battery: BatteryLog
     private lateinit var beacon: Beacon
     private var timer: Job? = null
@@ -106,6 +107,7 @@ object Hub : BleLink.Events {
             override suspend fun delete(path: String) = withContext(Dispatchers.Default) { ble.delete(path) }
             override fun tell(text: String) = ble.send(Protocol.line("file", "msg" to text))
         }, player)
+        navigator = Navigator(settings, scope, StreetStore(File(app.filesDir, "strassen")), Navigator.Android(app, gps)) { if (ble.ready && normal) ble.send(it) }
         battery = BatteryLog(File(app.filesDir, "akku.txt"))
         backup = Backup(settings, pictures, custom, battery)
         watch.value = WatchState(settings.getString("address", null), steps = loadSteps(), charges = battery.all)
@@ -202,6 +204,7 @@ object Hub : BleLink.Events {
                 val result = if (control == null) "Schalte in der Handy-App die Bedienungshilfe ein." else if (action == "OPEN") control.openCamera() else control.shoot()
                 ble.send(Protocol.line("camera", "msg" to result))
             }
+            "dest" -> navigator.fromWatch(j)
             "cancel" -> assistant.cancel(j.getLong("id"))
         }
     }
@@ -235,7 +238,7 @@ object Hub : BleLink.Events {
         hello()
         ble.send(Protocol.line("is_gps_active"))
         music.report(true)
-        messages.navigation?.let(ble::send)
+        if (navigator.running) navigator.report() else ble.send(messages.navigation ?: Navigation.NONE)
         outbox.report()
         timer?.cancel()
         timer = scope.launch {
@@ -250,7 +253,7 @@ object Hub : BleLink.Events {
     }
 
     private suspend fun loadContacts() { withContext(Dispatchers.IO) { contacts.load() }; contactsAt = SystemClock.elapsedRealtime() }
-    private fun hello() = ble.send(Protocol.line("hello", "contacts" to contacts.revision, "apps" to apps.mark))
+    private fun hello() = ble.send(Protocol.line("hello", "contacts" to contacts.revision, "apps" to apps.mark, "nav" to 1))
     /** Neue Kontakte oder gerade erteilte Berechtigung: Die Uhr holt die Liste, wenn sich etwas geändert hat. */
     suspend fun refreshContacts() {
         val before = contacts.revision
@@ -268,6 +271,7 @@ object Hub : BleLink.Events {
 
     suspend fun restore(content: Backup.Content) {
         backup.apply(content, ::saveSteps)
+        navigator.reload()
         watch.value = watch.value.copy(charges = battery.all)
     }
 

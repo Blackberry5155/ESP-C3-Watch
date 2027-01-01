@@ -29,7 +29,7 @@ class WatchApp(val id: String, val name: String, val about: String, val color: I
         val BUILT_IN = listOf(
             WatchApp("messages", "Nachrichten", "WhatsApp und Signal lesen und schreiben", 0x1F6FEB, R.drawable.ic_app_messages),
             WatchApp("ai", "Gemini", "Fragen sprechen oder tippen", 0x6A4BD8, R.drawable.ic_app_ai),
-            WatchApp("nav", "Navigation", "Abbiegehinweise und Karte", 0x1E8E4A, R.drawable.ic_app_nav),
+            WatchApp("nav", "Navigation", "Ziele suchen, Abbiegehinweise und Karte", 0x1E8E4A, R.drawable.ic_app_nav),
             WatchApp("speed", "Tempo", "Tacho mit dem GPS des Handys", 0xC23B3B, R.drawable.ic_app_speed),
             WatchApp("music", "Musik", "Handy steuern oder Lieder von der SD-Karte über die Uhr hören", 0xD0427F, R.drawable.ic_app_music),
             WatchApp("timer", "Stoppuhr", "Zeit stoppen", 0xD9822B, R.drawable.ic_app_timer),

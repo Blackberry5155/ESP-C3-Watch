@@ -39,6 +39,7 @@
         <package android:name="nodomain.freeyourgadget.gadgetbridge" />
         <intent><action android:name="android.media.action.STILL_IMAGE_CAMERA" /></intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -48,6 +49,7 @@
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:dataExtractionRules="@xml/no_backup"
         android:usesCleartextTraffic="false"
         android:icon="@mipmap/ic_launcher"

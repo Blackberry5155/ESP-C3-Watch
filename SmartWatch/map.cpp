@@ -22,6 +22,8 @@ static NetworkClientSecure tls;
 static HTTPClient http;
 static uint32_t useCounter = 0, retryAt = 0;
 
+static volatile bool routeNew = false;
+void mapRouteChanged() { routeNew = true; }
 bool mapShown() { return shown; }
 bool mapLoading() { return loading; }
 bool mapOffline() { return !online; }
@@ -146,6 +148,7 @@ static void mapTask(void *)
         int top = (int)((1 - asinh(tan(r)) / M_PI) / 2 * n) - MAP_H / 2;
         bool moved = z != lastZ || left != lastLeft || top != lastTop;
         bool canLoad = netConnected() && aiPhase() != AI_WAITING && (int32_t)(millis() - retryAt) >= 0;
+        if (routeNew) { routeNew = false; redraw = true; }
         if (!moved && !redraw && (complete || !canLoad)) {
             loading = false;
             if (millis() - lastLoad > 5000) hangUp();
@@ -173,11 +176,12 @@ static void mapTask(void *)
                     for (int y = max(0, oy); y < min(MAP_H, oy + TILE); y++)
                         memcpy(dst + y * MAP_W + x0, s->px + (y - oy) * TILE + (x0 - ox), (x1 - x0) * sizeof(lv_color_t));
                 }
+            const bool route = routeDraw(dst, z, left, top);
             complete = best == INT32_MAX;
             redraw = false;
             lastZ = z; lastLeft = left; lastTop = top;
             lvgl_port_lock(-1);
-            shown = found > 0;
+            shown = found > 0 || route;
             if (shown) { front ^= 1; lv_img_set_src(target, &img[front]); }
             uiMapChanged();
             lvgl_port_unlock();

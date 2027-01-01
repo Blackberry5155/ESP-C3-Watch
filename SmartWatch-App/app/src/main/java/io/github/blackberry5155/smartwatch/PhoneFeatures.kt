@@ -188,12 +188,44 @@ class Music(private val context: Context, private val send: (String) -> Unit) {
     }
 }
 
+/** GPS für die Uhr (Karte, Tacho) und für die Navigation. Läuft nur, solange es jemand braucht. */
 class Gps(private val context: Context, private val send: (String) -> Unit) : LocationListener {
     private val manager = context.getSystemService(LocationManager::class.java)
     private var on = false
+    private var watch = false
+    /** Die laufende Navigation. */
+    var follow: ((Location) -> Unit)? = null; private set
+
+    /** Die Uhr will Positionen. */
+    fun power(wanted: Boolean) { watch = wanted; update() }
+    fun follow(use: ((Location) -> Unit)?) { follow = use; update() }
+
+    val allowed get() = context.allowed(Manifest.permission.ACCESS_FINE_LOCATION)
+    val enabled get() = manager.isLocationEnabled
+
+    /** Letzte bekannte Position, höchstens [age] Sekunden alt. */
+    @SuppressLint("MissingPermission")
+    fun last(age: Int): Location? = if (!allowed) null else manager.getProviders(true).mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+        .filter { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000_000 <= age }.minByOrNull { it.accuracy }
+
+    /** Wartet auf eine frische Position, null: keine gefunden. */
+    @SuppressLint("MissingPermission")
+    suspend fun here(): Location? {
+        last(20)?.let { if (it.accuracy < 60) return it }
+        if (!allowed) return null
+        val found = kotlinx.coroutines.channels.Channel<Location>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val stop = android.os.CancellationSignal()
+        for (p in manager.getProviders(true)) if (p != LocationManager.PASSIVE_PROVIDER) runCatching { manager.getCurrentLocation(p, stop, context.mainExecutor) { l -> if (l != null) found.trySend(l) } }
+        var best: Location? = null
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(20_000) { while (best == null || best!!.accuracy > 60) { val l = found.receive(); if (best == null || l.accuracy < best!!.accuracy) best = l } }
+        } finally { stop.cancel() }
+        return best ?: last(300)
+    }
 
     @SuppressLint("MissingPermission")
-    fun power(wanted: Boolean) {
+    private fun update() {
+        val wanted = watch || follow != null
         if (wanted == on) return
         on = wanted
         if (!wanted) return manager.removeUpdates(this)
@@ -201,7 +233,7 @@ class Gps(private val context: Context, private val send: (String) -> Unit) : Lo
         runCatching { manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, this, Looper.getMainLooper()) }
             .onFailure { on = false; Log.add("GPS: ${it.javaClass.simpleName}") }
     }
-    override fun onLocationChanged(l: Location) = send(line(l))
+    override fun onLocationChanged(l: Location) { if (watch) send(line(l)); follow?.invoke(l) }
     override fun onProviderDisabled(provider: String) = Unit
     override fun onProviderEnabled(provider: String) = Unit
 

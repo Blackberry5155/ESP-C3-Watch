@@ -255,6 +255,7 @@ void gbHandleLine(const std::string &line)
         if (isMaps(f)) {
             state.navText = f["title"]; state.navDistance = f["body"];
             state.navEta = ""; state.navAction = "";
+            state.navOwn = false;
             uiNavChanged();
             return;
         }
@@ -287,7 +288,14 @@ void gbHandleLine(const std::string &line)
             state.hasNavIcon = i.length() && mbedtls_base64_decode(state.navIcon, sizeof(state.navIcon), &len, (const uint8_t *)i.c_str(), i.length()) == 0 &&
                                len == sizeof(state.navIcon);
         }
+        state.navOwn = f.count("buzz");
+        state.navBuzz = f["buzz"] == "true";
+        if (!state.navOwn) routeSet("");              // die App hat neu gestartet oder Google Maps führt
         uiNavChanged();
+    } else if (type == "route") {
+        routeSet(f["p"]);
+    } else if (type == "dest") {
+        navigateReceive(f["s"], f["list"], f["r"].toInt(), f["msg"]);
     } else if (type == "musicinfo") {
         state.artist = f["artist"]; state.track = f["track"];
         uiMusicChanged();
@@ -332,6 +340,7 @@ void gbHandleLine(const std::string &line)
         bleSend(String("{\"t\":\"gps_power\",\"status\":") + (state.gpsWanted ? "true" : "false") + "}");
     } else if (type == "hello") {
         state.phoneApp = true;
+        state.phoneNav = f.count("nav");
         stepsReport();
         if (f.count("apps")) appsReport(f["apps"]);              // vor den Einstellungen: darin stehen die Kennungen
         settingsReport();

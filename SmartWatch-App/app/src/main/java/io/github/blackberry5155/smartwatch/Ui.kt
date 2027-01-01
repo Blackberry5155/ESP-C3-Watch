@@ -52,7 +52,7 @@ private val Light = lightColorScheme(
 data class AppSwitch(val pkg: String, val name: String, val on: Boolean)
 class WatchPage(
     val watch: WatchState, val steps: List<Step>, val found: List<Found>?, val outbox: List<Outbox.Item>, val gadgetbridge: Boolean,
-    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit, val lock: LockPage = LockPage(), val goal: Int = 10000, val files: FilesPage = FilesPage()
+    val search: () -> Unit, val stopSearch: () -> Unit, val pick: (String) -> Unit, val find: (Boolean) -> Unit, val remove: (Long) -> Unit, val pair: () -> Unit, val lock: LockPage = LockPage(), val goal: Int = 10000, val files: FilesPage = FilesPage(), val nav: NavPage = NavPage()
 )
 class UpdatePage(
     val watch: WatchState, val state: Firmware.State, val releases: Result<List<Firmware.Release>>?,
@@ -87,10 +87,10 @@ fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: Setting
             }
         }
     ) { space ->
-        // Die Dateien liegen eine Ebene tiefer, die Seiten der Leiste nebeneinander
-        val place = Place(tab, watch.files.takeIf { tab == Tab.WATCH && it.state.shown })
-        AnimatedContent(place, Modifier.fillMaxSize(), { turn(targetState.order.compareTo(initialState.order)) }, label = "seite", contentKey = { it.order }) { (tab, files) ->
-            if (files != null) Files(files, space, place.files != null) else when (tab) {
+        // Dateien und Navigation liegen eine Ebene tiefer, die Seiten der Leiste nebeneinander
+        val place = Level(tab, watch.files.takeIf { tab == Tab.WATCH && it.state.shown }, watch.nav.takeIf { tab == Tab.WATCH && it.state.shown })
+        AnimatedContent(place, Modifier.fillMaxSize(), { turn(targetState.order.compareTo(initialState.order)) }, label = "seite", contentKey = { it.order }) { (tab, files, nav) ->
+            if (nav != null) Navigate(nav, space, place.nav != null) else if (files != null) Files(files, space, place.files != null) else when (tab) {
                 Tab.APPS -> Store(look, space) { go(Tab.UPDATE) }
                 Tab.LOOK -> Customize(look, space) { go(Tab.UPDATE) }      // die Vorschau bleibt beim Scrollen stehen
                 else -> Column(Modifier.padding(space).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -100,7 +100,7 @@ fun Main(watch: WatchPage, look: LookPage, update: UpdatePage, settings: Setting
         }
     }
 }
-private data class Place(val tab: Int, val files: FilesPage?) { val order get() = tab * 2 + if (files != null) 1 else 0 }
+private data class Level(val tab: Int, val files: FilesPage?, val nav: NavPage?) { val order get() = tab * 3 + if (nav != null) 2 else if (files != null) 1 else 0 }
 /** Reihenfolge der Leiste unten. */
 internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 2; const val UPDATE = 3; const val SETTINGS = 4 }
 
@@ -146,6 +146,7 @@ internal object Tab { const val WATCH = 0; const val APPS = 1; const val LOOK = 
         }
     }
     if (p.watch.new && p.watch.trust == Trust.OK) Lock(p.lock, p.watch.awake)
+    NavCard(p.nav)
     if (p.watch.trust == Trust.OK) FilesCard(p.files, p.watch, openUpdate)
     StepsCard(p.watch.steps, p.goal)
     BatteryCard(p.watch.charges)

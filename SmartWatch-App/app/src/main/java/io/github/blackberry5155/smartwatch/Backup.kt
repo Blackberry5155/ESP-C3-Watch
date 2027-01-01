@@ -3,6 +3,7 @@ package io.github.blackberry5155.smartwatch
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -14,7 +15,7 @@ class Backup(private val store: SharedPreferences, private val pictures: Picture
 
     fun write(today: LocalDate = LocalDate.now()): String {
         val app = JSONObject()
-        for ((k, v) in store.all) if (k == "dnd" || k == "branch" || k.startsWith("app:")) app.put(k, v)
+        for ((k, v) in store.all) if (k == "dnd" || k == "branch" || k == Navigator.SAVED || k.startsWith("app:")) app.put(k, v)
         val images = JSONObject()
         for (id in pictures.own()) pictures.png(id)?.let { images.put(id, Base64.encodeToString(it, Base64.NO_WRAP)) }
         return JSONObject().put("type", TYPE).put("version", 1).put("date", today.format(DateTimeFormatter.ISO_DATE))
@@ -52,6 +53,7 @@ class Backup(private val store: SharedPreferences, private val pictures: Picture
         store.edit().apply {
             for (k in c.app.keys()) when {
                 k == "dnd" || k.startsWith("app:") -> putBoolean(k, c.app.optBoolean(k, true))
+                k == Navigator.SAVED -> putString(k, JSONArray(Navigator.places(c.app.optString(k)).map { it.json() }).toString())
                 k == "branch" -> putString(k, c.app.optString(k))
             }
         }.apply()

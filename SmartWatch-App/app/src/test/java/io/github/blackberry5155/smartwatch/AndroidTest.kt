@@ -238,6 +238,12 @@ class AndroidTest {
     private var dialog = false
     private var lockPage: () -> LockPage = { LockPage() }
     private var backupPage: () -> BackupPage = { BackupPage() }
+    private var nav = NavPage()
+    private val goals = listOf(Place("Zürich HB", "Bahnhofplatz, 8001 Zürich, Schweiz", 47.37, 8.54), Place("Anna", "Seeweg 5, 3000 Bern", 46.9, 7.4))
+    @Test fun navi() { nav = NavPage(Navigator.State(shown = true, saved = goals, recent = goals.take(1), cells = 25, bytes = 9_400_000)); page("navi", 0, true, connected, true) }
+    @Test fun naviTreffer() { nav = NavPage(Navigator.State(shown = true, found = goals, saved = goals.take(1))); page("navi-treffer", 0, false, connected, true) { compose.onNodeWithText("Gespeichert").assertExists() } }
+    @Test fun naviZiel() { nav = NavPage(Navigator.State(shown = true, chosen = goals[0], error = "Das Handy findet seinen Standort nicht.")); page("navi-ziel", 0, true, connected, true) }
+    @Test fun naviFahrt() { nav = NavPage(Navigator.State(shown = true, run = Navigator.Run(goals[0], Travel.BIKE, "250 m", "Links abbiegen, Bahnhofstrasse", "left", "14:32, noch 2,4 km"), loading = Navigator.Loading(3, 25, "Feld 4 von 25")), asleep = true); page("navi-fahrt", 0, true, connected, true, scale = 1.5f) }
     private fun page(name: String, tab: Int, dark: Boolean, watch: WatchState, ok: Boolean, state: Firmware.State = Firmware.State.Idle, phone: Firmware.State = Firmware.State.Idle,
                      files: FilesPage = FilesPage(), look: Customizer.State = Customizer.State(Look()), scale: Float = 1f, photo: Bitmap? = null, start: String = Firmware.MAIN, change: ((Look) -> Look) -> Unit = {}, then: () -> Unit = {}) {
         fun s(t: String, d: Boolean, x: Boolean = false) = Step(t, "Bringt Nachrichten, Navigation und Musik auf die Uhr.", d, x) {}
@@ -250,7 +256,7 @@ class AndroidTest {
             val branch = remember { mutableStateOf(start) }
             val density = androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, scale)) { SmartWatchTheme(dark) {
-                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}, lockPage(), files = files),
+                Main(WatchPage(watch, steps, if (ok) null else listOf(Found("a", "Bangle.js a1b2", -50)), box, !ok, {}, {}, {}, {}, {}, {}, lockPage(), files = files, nav = nav),
                     LookPage(watch, live?.let { Customizer.State(it.value, !watch.awake) } ?: look, emptyList(), { Pictures(app).bitmap(it) }, change, {}, {}, photo, {}, {}),
                     UpdatePage(watch, state, releases, branches, branch.value, { branch.value = it }, {}, {}, {}, {}, {}, AppPage("1.2.0", phone, listOf(Firmware.Release("1.3.0", "2027-01-11", "", "u", 1, null)), {}, {}, {})),
                     SettingsPage(watch, steps, listOf(AppSwitch("a", "Signal", true), AppSwitch("b", "Post", false)), { _, _ -> }, true, {}, speechCard, {}, {}, {}, backupPage()), tab)

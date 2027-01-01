@@ -35,7 +35,7 @@ Nur die **BOOT-Taste** schaltet das Display ein und aus. Nach der eingestellten 
 - Alle 5 Minuten verbindet sie sich kurz und vibriert, wenn es neue Nachrichten gibt.
 - **Ruhezeit** (Handy-App unter **Anpassen** oder an der Uhr unter **Einstellungen**, ab Firmware 2.6.0): Dann schaut sie nur alle 30 Minuten nach und vibriert nicht für Nachrichten. Wecker, Timer und Anrufe melden sich trotzdem.
 - **Anrufe:** Klingelt das Handy, funkt die App eine Kennung aus, auf die die Uhr alle 10 Sekunden hört. Sie wacht auf, verbindet sich, vibriert und zeigt den Anruf, meist nach 5 bis 20 Sekunden. Dafür braucht die App die Freigabe **Bluetooth**.
-- Navigationsansagen, Musikanzeige, Tempo und **Uhr suchen** gehen nur bei eingeschaltetem Display.
+- Hinweise aus Google Maps, Musikanzeige, Tempo und **Uhr suchen** gehen nur bei eingeschaltetem Display.
 - Wach bleibt die Uhr bei laufendem Update, während ein Hintergrundbild, ein Foto oder eine Datei übertragen wird, Musik aus ihrem Lautsprecher läuft, das Mikrofon aufnimmt, offener Dateiseite, laufender Gemini-Frage und am USB-Anschluss eines PCs.
 
 ### Tiefschlaf
@@ -185,7 +185,18 @@ Die Uhr notiert den Akkustand laufend, auch im Schlaf, und gibt ihn bei jeder Ve
 In der Handy-App unter **Einstellungen → Sicherung**. Die Datei enthält Zifferblätter, eigene Bilder, Apps, Wecker, Timer, Notizen, Antworten, Schritte und Akkuverlauf, aber keine PIN, Nachrichten oder Kopplung. Sie ist nicht verschlüsselt. Beim Wiederherstellen ersetzt sie die Einstellungen; eine schlafende Uhr übernimmt sie bei der nächsten Verbindung.
 
 ## Navigation einrichten
-In Google Maps die Route mit **Starten** beginnen; die Vorschau reicht nicht. In der Handy-App muss unter **Mitteilungen** Maps eingeschaltet sein, falls es dort steht.
+Es braucht kein Google Maps, nur die SmartWatch-App ab 1.18.0. Das Handy muss dabei sein, denn die Uhr hat kein GPS. Beim ersten Mal in der App den Standort erlauben.
+
+- **An der Uhr:** unter **Navigation** auf **Ziel suchen** oder **Meine Ziele**, dann Auto, Fahrrad oder Zu Fuss wählen. Die Taste rechts unten beendet die Navigation.
+- **Am Handy:** in der App unter **Uhr → Navigation**. Dort lassen sich Ziele speichern und die Ansagen ausschalten.
+- Kurz vor dem Abbiegen vibriert die Uhr, auch bei dunklem Display. Dafür bleibt sie während der Fahrt verbunden und braucht mehr Strom.
+- Wer von der Route abkommt, bekommt eine neue.
+
+**Ohne Internet:** In der App unter **Navigation** die Umgebung (10, 20 oder 40 km) speichern, am besten im WLAN. Danach gehen Suche und Route auch ohne Empfang. Gefunden werden dann Strassen, Orte, Geschäfte und Haltestellen, aber keine Hausnummern. Ohne gespeicherte Umgebung braucht es Internet am Handy.
+
+Verkehr und Staus kennt die Navigation nicht. Die Daten stammen von OpenStreetMap und können Fehler haben; was auf der Strasse signalisiert ist, geht vor.
+
+Läuft am Handy Google Maps, zeigt die Uhr weiterhin auch dessen Hinweise, aber ohne Linie auf der Karte.
 
 Unten auf der Navigationsseite steht, welche Daten die Uhr zuletzt vom Handy erhalten hat.
 
@@ -194,7 +205,7 @@ Die Navigationsseite zeigt eine Karte von OpenStreetMap um die eigene Position (
 - Position: vom GPS des Handys.
 - Kartenbilder: über WLAN (unterwegs Handy-Hotspot, 2,4 GHz). Bereits geladene Ausschnitte liegen auf der SD-Karte in `/karten` und gehen auch ohne WLAN.
 - Beim Laden sieht der Server von OpenStreetMap, welcher Kartenausschnitt abgerufen wird.
-- Die Routenlinie von Google Maps ist nicht verfügbar, nur Pfeil, Distanz und Anweisung.
+- Die Route der SmartWatch-App ist als blaue Linie eingezeichnet, auch wo Kartenbilder fehlen.
 
 ## Update
 Die Version der Uhr steht unter **Mehr**. In der Handy-App unter **Update** (Display der Uhr dabei einschalten):

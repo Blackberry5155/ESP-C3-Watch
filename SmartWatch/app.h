@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.19.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.20.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine {
@@ -34,6 +34,7 @@ struct State {
     std::vector<Message> messages;            // neueste zuerst
     bool phoneApp = false;                    // die SmartWatch-App ist verbunden
     String navText, navDistance, navEta, navAction;
+    bool phoneNav = false, navOwn = false, navBuzz = false;     // die Handy-App kann navigieren; sie tut es gerade; kurz vor dem Abbiegen
     uint8_t navIcon[NAV_ICON * NAV_ICON / 8]; bool hasNavIcon = false;   // Pfeil aus Google Maps, 1 Bit pro Punkt
     String artist, track; bool playing = false;
     String weather;
@@ -325,6 +326,17 @@ bool mapShown();
 bool mapLoading();
 bool mapOffline();                            // true = keine Verbindung mehr offen; sonst schliesst die Karte sie, siehe netLeaving()
 unsigned mapStackFree();
+void mapRouteChanged();
+
+// Navigation über die Handy-App (navigate.cpp), nur unter lvgl_port_lock()
+void routeSet(const String &polyline);        // leer = keine Route
+bool routeDraw(lv_color_t *to, int z, int left, int top);       // aus dem Task der Karte, ohne Sperre; true = es gibt eine Route
+void navigateReceive(const String &kind, const String &list, int number, const String &text);
+void navigateTick();
+void navigateFind();
+void navigateList();
+void navigateMenu();
+
 
 // Oberfläche (ui.cpp)
 bool uiMapVisible();

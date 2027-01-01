@@ -46,7 +46,7 @@ class Messages(private val context: Context, private val settings: SharedPrefere
             if (!enabled(pkg)) return
             val line = runCatching { Navigation.line(context, n) }.getOrNull() ?: return
             maps = sbn.key
-            if (line != navigation) { navigation = line; if (Hub.normal) send(line) }
+            if (line != navigation) { navigation = line; if (Hub.normal && !Hub.navigator.running) send(line) }
             return
         }
         val app = ChatApp.entries.firstOrNull { it.packageName == pkg }
@@ -121,7 +121,7 @@ class Messages(private val context: Context, private val settings: SharedPrefere
         if (sbn.key == maps) {
             maps = null
             navigation = null
-            send(Protocol.line("nav", "instr" to "", "distance" to "", "eta" to "", "action" to "", "icon" to ""))
+            if (!Hub.navigator.running) send(Navigation.NONE)
             return
         }
         val id = number(sbn.key)
