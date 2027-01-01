@@ -8,6 +8,8 @@ import java.time.temporal.TemporalAdjusters
 
 /** Ein Messpunkt: [minute] seit 1970, [percent] 0 bis 100. */
 data class Charge(val minute: Long, val percent: Int, val charging: Boolean)
+/** So lange hält der Akku von 80 auf 20 %. Ist [measured] falsch, wurde nur der Teil [from] bis [to] gemessen und hochgerechnet. */
+data class Endurance(val hours: Double, val measured: Boolean, val from: Int, val to: Int, val minute: Long)
 
 /** Akkuverlauf der Uhr. Die Uhr sammelt auch im Schlaf und schickt ihn nach dem Verbinden. */
 class BatteryLog(private val file: File) {
@@ -42,12 +44,39 @@ class BatteryLog(private val file: File) {
             if (p.size == 3 && p[0] in 28_000_000..System.currentTimeMillis() / 60_000 + SOON && p[1] in 0..100) Charge(p[0], p[1].toInt(), p[2] != 0L) else null
         }
 
+        /** Die Zeiten zwischen dem Laden. Steigt der Stand, wurde geladen, während die Uhr aus war. Die letzte ist leer, solange die Uhr lädt. */
+        private fun runs(all: List<Charge>): List<List<Charge>> {
+            val runs = mutableListOf(mutableListOf<Charge>())
+            for (c in all) {
+                if (runs.last().lastOrNull()?.let { c.charging || it.percent < c.percent - 2 } == true) runs += mutableListOf<Charge>()
+                if (!c.charging) runs.last() += c
+            }
+            return runs
+        }
+        private const val HIGH = 80
+        private const val LOW = 20
+        private const val ASLEEP = 3 * 60L                            // Minuten ohne Messung: Tiefschlaf oder aus, das zählt nicht
+
+        /** Die letzte abgeschlossene Zeit zwischen dem Laden; gibt es noch keine brauchbare, die laufende. null: zu wenig gemessen. */
+        fun endurance(all: List<Charge>): Endurance? {
+            val runs = runs(all)
+            val found = runs.mapIndexedNotNull { i, run ->
+                val part = run.dropWhile { it.percent > HIGH }
+                val low = maxOf(part.minOfOrNull { it.percent } ?: return@mapIndexedNotNull null, LOW)
+                val until = part.take(part.indexOfFirst { it.percent <= low } + 1)
+                val steps = until.zipWithNext().filter { (a, b) -> b.minute - a.minute <= ASLEEP }
+                val used = steps.sumOf { (a, b) -> a.percent - b.percent }
+                val minutes = steps.sumOf { (a, b) -> b.minute - a.minute }
+                if (used < 10 || minutes < 30) return@mapIndexedNotNull null
+                val measured = used >= HIGH - LOW - 5
+                Triple(Endurance(minutes / 60.0 / used * (HIGH - LOW), measured, until.first().percent, until.last().percent, until.last().minute), used, measured || i < runs.lastIndex)
+            }
+            return (found.lastOrNull { (_, used, done) -> done && used >= 30 } ?: found.lastOrNull())?.first
+        }
+
         /** Seit dem letzten Laden: verbrauchte Prozent pro Stunde. null: zu wenig gemessen. */
         fun drain(all: List<Charge>): Double? {
-            var from = all.size
-            // rückwärts, bis geladen wurde oder der Stand davor tiefer war
-            while (from > 0 && !all[from - 1].charging && (from == all.size || all[from - 1].percent >= all[from].percent - 2)) from--
-            val part = all.drop(from)
+            val part = runs(all).last()
             if (part.size < 2) return null
             val hours = (part.last().minute - part.first().minute) / 60.0
             val used = part.first().percent - part.last().percent

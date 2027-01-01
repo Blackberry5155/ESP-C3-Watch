@@ -21,7 +21,7 @@ Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, da
 - **Zeichnen:** mit dem Finger auf der Uhr malen und als Bild auf der SD-Karte speichern
 - **Anpassen:** sechs Zifferblätter oder ein selbst gestaltetes, eigenes Hintergrundbild, Farben, Anzeigen und Schnellantworten
 - **Sperre:** PIN für die Uhr, auch vom Handy aus
-- **Verlauf:** Schritte nach Woche und Monat und die Akkukurve der Uhr
+- **Verlauf:** Schritte nach Woche und Monat und die Akkukurve der Uhr, dazu wie viele Stunden sie von 80 % auf 20 % hält
 - **Sicherung:** alle Einstellungen in eine Datei sichern und wiederherstellen
 - **Updates:** Uhr und App holen neue Versionen von GitHub, die Uhr nimmt auch eine eigene `.bin`-Datei
 - **Schlaf:** Bei dunklem Display schläft die Uhr und schaut alle 5 Minuten nach Nachrichten, in der Ruhezeit alle 30 Minuten und ohne Vibration

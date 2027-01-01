@@ -29,6 +29,26 @@ class HistoryTest {
         assertNull(BatteryLog.drain(listOf(c(0, 90), c(10, 50), c(11, 55, true)))); assertNull(BatteryLog.drain(emptyList()))
         assertEquals(listOf("weniger als 1 Std.", "5 Std.", "2 Tage", "2 Tage 3 Std."), listOf(0.2, 5.4, 48.0, 51.0).map(BatteryLog::duration))
     }
+    @Test fun `Stunden von 80 auf 20 Prozent`() {
+        fun c(h: Double, p: Int, on: Boolean = false) = Charge(t0 + (h * 60).toLong(), p, on)
+        fun run(at: Double, from: Int, to: Int, each: Double) = (from downTo to).map { c(at + (from - it) * each, it) }
+        fun Endurance?.short() = this?.let { "${Math.round(it.hours * 10) / 10.0} ${it.measured} ${it.from} ${it.to}" }
+        assertNull(BatteryLog.endurance(emptyList())); assertNull(BatteryLog.endurance(listOf(c(0.0, 50, true))))
+        assertNull("erst über 80", BatteryLog.endurance(run(0.0, 100, 75, 0.5)))
+        val full = run(0.0, 100, 10, 0.5)
+        assertEquals("30.0 true 80 20", BatteryLog.endurance(full).short()); assertEquals(t0 + 40 * 60, BatteryLog.endurance(full)!!.minute)
+        assertEquals("nur von 80 bis 20 geladen", "30.0 true 80 20", BatteryLog.endurance(run(0.0, 80, 20, 0.5)).short())
+        assertEquals("über 80 schneller leer", "30.0 true 80 20", BatteryLog.endurance(run(0.0, 100, 81, 0.1) + run(2.0, 80, 20, 0.5)).short())
+        assertEquals("30.0 false 60 30", BatteryLog.endurance(run(0.0, 60, 30, 0.5)).short())
+        // Die laufende Zeit ersetzt eine abgeschlossene erst, wenn sie ganz gemessen ist
+        val charge = listOf(c(46.0, 15, true), c(47.0, 90, true))
+        assertEquals("30.0 true 80 20", BatteryLog.endurance(full + charge).short())
+        assertEquals("30.0 true 80 20", BatteryLog.endurance(full + charge + run(48.0, 80, 40, 1.0)).short())
+        assertEquals("60.0 true 80 20", BatteryLog.endurance(full + charge + run(48.0, 80, 20, 1.0)).short())
+        assertEquals("ausgeschaltet geladen", "60.0 false 80 45", BatteryLog.endurance(full + run(48.0, 80, 45, 1.0) + run(90.0, 90, 70, 1.0)).short())
+        assertEquals("ohne Tiefschlaf", "30.0 true 80 20", BatteryLog.endurance(run(0.0, 80, 50, 0.5) + run(40.0, 48, 20, 0.5)).short())
+        assertEquals("springt um 1 %", "30.0 true 80 20", BatteryLog.endurance(run(0.0, 80, 50, 0.5) + c(15.2, 51) + run(15.5, 49, 15, 0.5)).short())
+    }
     @Test fun `Schritte nach Woche und Monat`() {
         val today = LocalDate.of(2026, 12, 30)                             // Mittwoch
         val all = StepHistory.parse("20261228:5000,20261230:100,20261221:7000,20261131:5,x:3,20261101:9,20260101:-4")

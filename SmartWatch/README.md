@@ -181,6 +181,8 @@ Gezählt wird ab 10 Schritten am Stück. Alle 10 Minuten gehen die Schritte an d
 ## Akkuverlauf
 Die Uhr notiert den Akkustand laufend, auch im Schlaf, und gibt ihn bei jeder Verbindung weiter (ab Firmware 2.6.0). Die Seite **Uhr** zeigt die Kurve der letzten 2 oder 7 Tage und schätzt daraus, wie lange der Akku noch reicht.
 
+Darunter steht ab App 1.20.0, wie viele Stunden die Uhr **von 80 % auf 20 %** hält, gemessen beim letzten Mal zwischen zwei Ladungen. Lief der Akku nicht durch den ganzen Bereich, rechnet die App aus dem gemessenen Teil hoch und schreibt „Geschätzt“ dazu. Tiefschlaf und ausgeschaltete Zeit zählen nicht mit, sobald die Uhr mehr als 3 Stunden lang nichts gemessen hat.
+
 ## Sicherung
 In der Handy-App unter **Einstellungen → Sicherung**. Die Datei enthält Zifferblätter, eigene Bilder, Apps, Wecker, Timer, Notizen, Antworten, Schritte und Akkuverlauf, aber keine PIN, Nachrichten oder Kopplung. Sie ist nicht verschlüsselt. Beim Wiederherstellen ersetzt sie die Einstellungen; eine schlafende Uhr übernimmt sie bei der nächsten Verbindung.
 

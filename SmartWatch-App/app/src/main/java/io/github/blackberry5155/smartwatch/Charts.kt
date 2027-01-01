@@ -170,6 +170,18 @@ private val LONG = DateTimeFormatter.ofPattern("d. MMM yyyy", Locale.GERMAN)
             else -> "Wie lange er hält, steht hier nach ein paar Stunden ohne Ladegerät."
         })
     }
+    val lasts = remember(all) { BatteryLog.endurance(all) }
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Von 80 % auf 20 %", style = MaterialTheme.typography.bodyLarge)
+            Small(when {
+                lasts == null -> "Steht hier, sobald der Akku in diesem Bereich um 10 % gesunken ist."
+                lasts.measured -> "Gemessen, zuletzt am ${Instant.ofEpochSecond(lasts.minute * 60).atZone(zone).format(SHORT)}"
+                else -> "Geschätzt aus ${lasts.from} % auf ${lasts.to} %"
+            })
+        }
+        if (lasts != null) Text((if (lasts.measured) "" else "etwa ") + "${Math.round(lasts.hours)} Std.", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    }
     val grown by growth(range)                                             // die Kurve zeichnet sich von links
     if (part.size < 2) return@Card Small("In diesem Zeitraum gibt es noch zu wenig Messungen.")
     val measure = rememberTextMeasurer()

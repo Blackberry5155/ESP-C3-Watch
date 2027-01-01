@@ -524,6 +524,7 @@ class AndroidTest {
     }
     @Test fun verlauf() = page("verlauf", 0, true, watch26, true) {
         compose.onNodeWithText("Reicht noch etwa", true).performScrollTo().assertExists()
+        compose.onNodeWithText("Von 80 % auf 20 %", true).performScrollTo().assertExists(); compose.onNodeWithText("46 Std.", true).assertExists()
         compose.onNodeWithContentDescription("Akkuverlauf", true).performScrollTo().performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.5f)) }
         compose.onNodeWithText("Reicht noch etwa", true).assertDoesNotExist()
         compose.onNodeWithText("7 Tage").performClick(); compose.onNodeWithText("Reicht noch etwa", true).assertExists()
@@ -532,6 +533,8 @@ class AndroidTest {
         compose.onNodeWithContentDescription("Schritte pro Tag", true).performScrollTo().performTouchInput { click(androidx.compose.ui.geometry.Offset(width - 5f, height * 0.5f)) }
         compose.onNodeWithText("Sonntag", true).assertExists()
     }
+    @Test fun akkuGeschaetzt() = page("akku-geschaetzt", 0, false, watch26.copy(charges = watch26.charges.filter { it.minute < watch26.charges[50].minute && it.percent < 75 }), true) { compose.onNodeWithText("Geschätzt aus 74 % auf", true).performScrollTo().assertExists(); compose.onNodeWithContentDescription("Akkuverlauf", true).assertDoesNotExist() }
+    @Test fun akkuZuWenig() = page("akku-zu-wenig", 0, true, watch26.copy(charges = watch26.charges.takeLast(3)), true, scale = 2f) { compose.onNodeWithText("Steht hier, sobald", true).performScrollTo().assertExists() }
     @Test fun verlaufMonat() = page("verlauf-monat", 0, false, watch26, true, scale = 1.3f) { compose.onNodeWithText("Monat").performScrollTo().performClick(); compose.onNodeWithContentDescription("Monat davor").performClick(); compose.onNodeWithText("7 Tage").performScrollTo() }
     @Test fun verlaufGross() = page("verlauf-gross", 0, true, watch26, true, scale = 2f) { compose.onNodeWithText("Schritte").performScrollTo(); compose.onNodeWithContentDescription("Schritte pro Tag", true).performScrollTo() }
     @Test fun sperre() {
