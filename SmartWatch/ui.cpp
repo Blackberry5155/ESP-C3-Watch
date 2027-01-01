@@ -1037,6 +1037,22 @@ void uiUpdateOffer(const String &version)         // das Handy möchte ein Updat
     uiWake();
 }
 
+// ---------- Neustart ----------
+static void onRestartNow(lv_event_t *)
+{
+    wrapped(openOverlay("Neustart"), "Die Uhr startet neu.", &font_de_28);
+    overlayLocked = true;
+    lv_timer_set_repeat_count(lv_timer_create([](lv_timer_t *) { restartWanted = true; }, 600, nullptr), 1);       // erst anzeigen
+}
+static void onRestart(lv_event_t *)
+{
+    lv_obj_t *o = openOverlay("Neustart");
+    wrapped(o, "Die Uhr neu starten?", &font_de_28);
+    wrapped(o, "Die Stoppuhr und der Chatverlauf gehen dabei verloren.");
+    button(o, "Neu starten", onRestartNow, nullptr, 320, 0x1E7F3C);
+    button(o, "Nein", onClose, nullptr, 320, 0x6B1F1F);
+}
+
 // ---------- Handy koppeln ----------
 static const uint32_t PAIRING_TIME = 3 * 60000;   // so lange bleibt die Seite offen
 static lv_obj_t *pairOverlay = nullptr, *codeOverlay = nullptr;
@@ -2131,6 +2147,7 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
     button(p, LV_SYMBOL_CALL " Handy klingeln lassen", onFindPhone, (void *)1, 340);
     button(p, "Klingeln stoppen", onFindPhone, nullptr, 340);
     button(p, LV_SYMBOL_DOWNLOAD " Update vom Handy", onUpdateMode, nullptr, 340);
+    button(p, LV_SYMBOL_REFRESH " Neu starten", onRestart, nullptr, 340);
 
     p = page(tiles[T_SETTINGS], "Einstellungen");
     settingsList = lv_obj_create(p);

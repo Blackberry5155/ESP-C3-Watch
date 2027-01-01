@@ -209,6 +209,9 @@ Die Navigationsseite zeigt eine Karte von OpenStreetMap um die eigene Position. 
 - **Kartenbilder** kommen von der SD-Karte, sonst über WLAN, sonst über Bluetooth vom Handy (ab App 1.19.0, langsamer). Geladene Ausschnitte bleiben auf der SD-Karte in `/karten` und gehen danach auch ohne Verbindung. Fehlen Bilder, steht der Grund auf der Karte; die Route ist trotzdem zu sehen.
 - Die Position kommt vom GPS des Handys; ein grauer Punkt heisst, dass sie veraltet ist. Der Server von OpenStreetMap sieht, welcher Ausschnitt abgerufen wird.
 
+## Neustart
+Unter **Mehr → Neu starten** (ab Firmware 2.22.0). Die Uhr fragt nach, speichert Schritte und eine laufende Aufnahme und startet dann. Stoppuhr und Chatverlauf gehen verloren. Einstellungen, Wecker, laufende Timer und die Kopplung bleiben.
+
 ## Update
 Die Version der Uhr steht unter **Mehr**. In der Handy-App unter **Update** (Display der Uhr dabei einschalten):
 - **Neuste Version:** kommt aus den GitHub-Releases dieses Repositorys, ältere stehen unter **Alle Versionen der Uhr**.

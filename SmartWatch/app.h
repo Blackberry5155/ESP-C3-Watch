@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.21.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.22.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine {
@@ -260,6 +260,7 @@ void listenEnd();
 static const uint32_t BOOT_HOLD_MS = 3000;
 void sleepResume();                           // ganz am Anfang von setup(): kehrt nur zurück, wenn die Uhr starten soll
 void sleepNow(void (*screenPower)(bool on));  // kehrt nicht zurück
+void restartNow(void (*screenPower)(bool on));        // ebenso, startet aber gleich neu
 void bootPinBegin();                          // BOOT einrichten, ohne Unterbrechung
 void sleepHolding(bool on);                    // BOOT wird schon länger gehalten; false = doch losgelassen
 enum { WHY_HANG, WHY_BLE_OFF, WHY_BLE_ON };
@@ -268,7 +269,7 @@ String reportLast();                          // Grund des letzten Starts, für 
 void sleepAnnounced();                        // langer Druck: Ab jetzt führt auch ein Absturz in den Tiefschlaf
 String sleepNote(bool &odd);                  // wie die Uhr aus dem Tiefschlaf kam; odd = wohl ungewollt
 void sleepPlan();                             // der nächste Neustart führt in den Tiefschlaf
-extern volatile bool sleepWanted;             // von ui.cpp gesetzt, von loop() ausgeführt
+extern volatile bool sleepWanted, restartWanted;      // von ui.cpp gesetzt, von loop() ausgeführt
 
 // Wecker (alarm.cpp)
 time_t alarmNext();                           // wann der nächste klingelt, auch Timer und nach dem Schlummern; 0 = keiner

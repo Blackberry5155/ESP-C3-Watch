@@ -135,13 +135,11 @@ String sleepNote(bool &odd)
     return (first < 20 ? "davor Startgrund " + String((unsigned)first) + ", " : String()) + String(woke ? woke : "statt Tiefschlaf") + ", Schritt " + String((unsigned)step) + ", nach " + String(slept) + " s, Weckgrund " +
            String((int)esp_sleep_get_wakeup_cause());
 }
-// Direkt in den Tiefschlaf, ohne Neustart. Bluetooth wird nur getrennt und nicht abgebaut: Der Tiefschlaf schaltet den
-// Funk ohnehin aus. Stürzt dabei etwas ab, schläft die Uhr dank sleepPlan() nach dem Neustart ein
-void sleepNow(void (*screenPower)(bool))
+// Vor dem Tiefschlaf und vor einem Neustart: Display aus, Aufnahme und Schritte speichern, Verbindungen und SD-Karte
+// schliessen. Bluetooth wird nur getrennt und nicht abgebaut: Der Funk geht danach ohnehin aus
+static void shutDown(void (*screenPower)(bool))
 {
-    lvgl_port_lock(-1);                           // wird nicht mehr freigegeben
-    sleepPlan();
-    screenPower(false);
+    if (!displayOff) screenPower(false);
     step = 2;
     stepsSleep();
     recorderEnd();                                // vor der SD-Karte
@@ -155,6 +153,20 @@ void sleepNow(void (*screenPower)(bool))
     step = 5;
     SD_MMC.end();
     step = 6;
+}
+// Direkt in den Tiefschlaf, ohne Neustart. Stürzt dabei etwas ab, schläft die Uhr dank sleepPlan() nach dem Neustart ein
+void sleepNow(void (*screenPower)(bool))
+{
+    lvgl_port_lock(-1);                           // wird nicht mehr freigegeben
+    sleepPlan();
+    shutDown(screenPower);
     retries = 0;
     sleepOn();
+}
+void restartNow(void (*screenPower)(bool))
+{
+    lvgl_port_lock(-1);
+    plan = 0;                                     // wirklich starten, nicht schlafen
+    shutDown(screenPower);
+    ESP.restart();
 }

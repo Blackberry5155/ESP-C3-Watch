@@ -17,7 +17,7 @@ using namespace esp_panel::board;
 SET_LOOP_TASK_STACK_SIZE(12 * 1024);
 
 State state;
-volatile bool displayOff = false, sleepWanted = false;
+volatile bool displayOff = false, sleepWanted = false, restartWanted = false;
 static Board *board = nullptr;
 static i2c_master_dev_handle_t pmu = nullptr;     // AXP2101 am selben I2C-Bus wie der Touch
 
@@ -127,6 +127,7 @@ void loop()
         photoPoll();
         diagPoll();
         if (sleepWanted) sleepNow(screenPower);
+        if (restartWanted) restartNow(screenPower);
         napPoll();
     }
     // Nur beim Übertragen eilt es; Tasten und Berührungen laufen anderswo
