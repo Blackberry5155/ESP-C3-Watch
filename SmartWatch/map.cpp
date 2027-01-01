@@ -1,32 +1,24 @@
-// Karte für die Navigationsseite: OpenStreetMap-Kacheln, von der SD-Karte (/karten) oder über WLAN.
-// Läuft in einem eigenen Task, damit Bluetooth und Bedienung beim Laden nicht stocken.
+// Kacheln für die Karte holen: von der SD-Karte (/karten), über WLAN oder vom Handy. Gemalt wird in mapdraw.cpp.
+// Zwei eigene Tasks, damit Bluetooth, Bedienung und Karte beim Laden nicht stocken.
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <SD_MMC.h>
-#include <math.h>
+#include <atomic>
+#include <esp_heap_caps.h>
+#include <freertos/idf_additions.h>
 #include "lvgl_v8_port.h"
-// PNG-Dekoder aus LVGL (C, der dortige Header deklariert ihn für C++ falsch)
-extern "C" unsigned lodepng_decode32(unsigned char **out, unsigned *w, unsigned *h, const unsigned char *in, size_t insize);
-#include "app.h"
+#include "map.h"
 
-static const int TILE = 256;
 static const size_t MAX_PNG = 300 * 1024;
-struct Slot { int z = -1, x = 0, y = 0; lv_color_t *px = nullptr; uint32_t used = 0; };
-static Slot slots[12];                            // sichtbar sind höchstens 9
-static lv_color_t *frame[2];
-static lv_img_dsc_t img[2];
-static lv_obj_t *target;
-static volatile bool shown = false, loading = false, online = false;
-static TaskHandle_t task;
+static volatile bool loading = false, online = false;
+static TaskHandle_t drawTask, loadTask;
 static NetworkClientSecure tls;
 static HTTPClient http;
-static uint32_t useCounter = 0, retryAt = 0;
+static uint32_t retryAt = 0;
 
-static volatile bool routeNew = false;
-void mapRouteChanged() { routeNew = true; }
-bool mapShown() { return shown; }
 bool mapLoading() { return loading; }
 bool mapOffline() { return !online; }
+void mapHurry() { if (drawTask) xTaskNotifyGive(drawTask); }
 static void hangUp() { if (online) { tls.stop(); online = false; } }          // gibt auch rund 45 KB frei
 static bool mayLoad()                             // mit gesperrter Anzeige: Dazwischen darf das WLAN nicht ausgehen
 {
@@ -36,56 +28,40 @@ static bool mayLoad()                             // mit gesperrter Anzeige: Daz
     lvgl_port_unlock();
     return ok;
 }
-unsigned mapStackFree() { return task ? uxTaskGetStackHighWaterMark(task) : 0; }
+unsigned mapStackFree() { return loadTask ? min(uxTaskGetStackHighWaterMark(loadTask), uxTaskGetStackHighWaterMark(drawTask)) : 0; }
 
-static String tilePath(int z, int x, int y) { return "/karten/" + String(z) + "/" + String(x) + "/" + String(y) + ".png"; }
-
-static Slot *findSlot(int z, int x, int y)
+// ---------- SD-Karte ----------
+static String tilePath(const Tile &t) { return "/karten/" + String(t.z) + "/" + String(t.x) + "/" + String(t.y) + ".png"; }
+static Tile misses[32];                           // liegt nicht auf der Karte: nicht dauernd nachsehen
+static int missAt = 0;
+static bool missing(const Tile &t) { for (const Tile &m : misses) if (m == t) return true; return false; }
+static void forget(const Tile &t) { for (Tile &m : misses) if (m == t) m = Tile(); }
+static void miss(const Tile &t) { misses[missAt] = t; missAt = (missAt + 1) % 32; }
+static bool fromCard(const Tile &t)
 {
-    for (Slot &s : slots) if (s.z == z && s.x == x && s.y == y) { s.used = ++useCounter; return &s; }
-    return nullptr;
-}
-static Slot *decode(const uint8_t *png, size_t len, int z, int x, int y)
-{
-    if (len < 24 || memcmp(png, "\x89PNG\r\n\x1a\n", 8)) return nullptr;
-    auto be32 = [&](int i) { return (uint32_t)png[i] << 24 | png[i + 1] << 16 | png[i + 2] << 8 | png[i + 3]; };
-    if (be32(16) != TILE || be32(20) != TILE) return nullptr;
-    unsigned char *rgba = nullptr; unsigned w = 0, h = 0;
-    unsigned error = lodepng_decode32(&rgba, &w, &h, png, len);
-    if (error || !rgba) { Serial.printf("Karte: PNG-Fehler %u\n", error); if (rgba) lv_mem_free(rgba); return nullptr; }
-    Slot *s = &slots[0];
-    for (Slot &c : slots) if (c.used < s->used) s = &c;          // am längsten unbenutzt
-    if (!s->px) s->px = (lv_color_t *)ps_malloc(TILE * TILE * sizeof(lv_color_t));
-    if (s->px) {
-        for (int i = 0; i < TILE * TILE; i++) s->px[i] = lv_color_make(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
-        s->z = z; s->x = x; s->y = y; s->used = ++useCounter;
-    }
-    lv_mem_free(rgba);
-    return s->px ? s : nullptr;
-}
-static Slot *fromCard(int z, int x, int y)
-{
-    if (!sdMount()) return nullptr;
-    String path = tilePath(z, x, y);
-    if (!SD_MMC.exists(path)) return nullptr;
-    File f = SD_MMC.open(path);
-    size_t len = f ? f.size() : 0;
-    Slot *s = nullptr;
-    if (len && len <= MAX_PNG) {
-        uint8_t *buf = (uint8_t *)ps_malloc(len);
-        if (buf && f.read(buf, len) == len) s = decode(buf, len, z, x, y);
+    if (missing(t)) return false;
+    File f;
+    const String path = tilePath(t);
+    if (sdMount() && SD_MMC.exists(path)) f = SD_MMC.open(path);
+    const size_t length = f ? f.size() : 0;
+    bool ok = false;
+    if (length && length <= MAX_PNG) {
+        uint8_t *buf = (uint8_t *)ps_malloc(length);
+        ok = buf && f.read(buf, length) == length && mapStore(buf, length, t);
         free(buf);
     }
-    f.close();
-    return s;
+    if (f) f.close();
+    if (!ok) miss(t);
+    return ok;
 }
-static void toCard(const uint8_t *data, size_t len, int z, int x, int y)
+static void toCard(const uint8_t *data, size_t len, const Tile &t)
 {
+    forget(t);
     if (!sdMount()) return;
     SD_MMC.mkdir("/karten");
-    SD_MMC.mkdir("/karten/" + String(z));
-    SD_MMC.mkdir("/karten/" + String(z) + "/" + String(x));
-    String path = tilePath(z, x, y), temp = path + ".neu";       // erst fertig geschrieben gilt die Kachel
+    SD_MMC.mkdir("/karten/" + String(t.z));
+    SD_MMC.mkdir("/karten/" + String(t.z) + "/" + String(t.x));
+    String path = tilePath(t), temp = path + ".neu";             // erst fertig geschrieben gilt die Kachel
     File f = SD_MMC.open(temp, FILE_WRITE);
     if (!f) return;
     bool ok = f.write(data, len) == len;
@@ -93,9 +69,10 @@ static void toCard(const uint8_t *data, size_t len, int z, int x, int y)
     SD_MMC.remove(path);
     if (!ok || !SD_MMC.rename(temp, path)) SD_MMC.remove(temp);
 }
-static bool download(int z, int x, int y)
+// ---------- WLAN ----------
+static bool download(const Tile &t)
 {
-    String url = "https://tile.openstreetmap.org/" + String(z) + "/" + String(x) + "/" + String(y) + ".png";
+    String url = "https://tile.openstreetmap.org/" + String(t.z) + "/" + String(t.x) + "/" + String(t.y) + ".png";
     http.setReuse(true);
     http.setConnectTimeout(8000);
     http.setTimeout(8000);
@@ -114,8 +91,8 @@ static bool download(int z, int x, int y)
             else delay(5);
         }
         if (got < len) { Serial.printf("Karte: nur %d von %d Bytes\n", got, len); tls.stop(); }
-        else if (decode(buf, len, z, x, y)) {
-            toCard(buf, len, z, x, y);
+        else if (mapStore(buf, len, t)) {
+            toCard(buf, len, t);
             ok = true;
         }
         free(buf);
@@ -125,88 +102,135 @@ static bool download(int z, int x, int y)
     return ok;
 }
 
-static void mapTask(void *)
-{
-    int lastZ = -1, lastLeft = 0, lastTop = 0, front = 0;
-    bool complete = false, redraw = false;
-    uint32_t lastLoad = 0;
-    for (;;) {
-        delay(200);
-        lvgl_port_lock(-1);
-        bool visible = uiMapVisible() && state.hasPos;
-        double lat = state.lat, lon = state.lon;
-        int z = state.mapZoom;
-        lvgl_port_unlock();
-        if (!visible) {
-            loading = false;
-            hangUp();
-            continue;
-        }
-        if (netLeaving()) hangUp();
-        double n = (double)TILE * (1 << z), r = lat * M_PI / 180;
-        int left = (int)((lon + 180) / 360 * n) - MAP_W / 2;
-        int top = (int)((1 - asinh(tan(r)) / M_PI) / 2 * n) - MAP_H / 2;
-        bool moved = z != lastZ || left != lastLeft || top != lastTop;
-        bool canLoad = netConnected() && aiPhase() != AI_WAITING && (int32_t)(millis() - retryAt) >= 0;
-        if (routeNew) { routeNew = false; redraw = true; }
-        if (!moved && !redraw && (complete || !canLoad)) {
-            loading = false;
-            if (millis() - lastLoad > 5000) hangUp();
-            continue;
-        }
+// ---------- Handy ----------
+// Die Uhr bittet um höchstens ASK Kacheln: {"t":"tile","l":"z/x/y z/x/y"}. Sie kommen auf dem Weg der Fotos (photo.cpp).
+// Geht es nicht, schickt das Handy {"t":"tile","msg":"Grund"}. Eine neue Bitte ersetzt die alte
+static const int ASK = 4;
+static const uint32_t PATIENCE = 40000;
+static Tile asked[ASK];                           // nur loadStep() benutzt sie
+static uint32_t askedAt = 0;
+static std::atomic<uint32_t> phoneRetryAt{ 0 };
+static std::atomic<bool> phoneFailed{ false };
+static String trouble;
+static MapSource source = MAP_IDLE;
+static struct { uint8_t *data = nullptr; size_t length; Tile tile; } parcel;
+static std::atomic<bool> delivered{ false };      // parcel gehört loadStep(), sonst mapArrived()
 
-        int missX = 0, missY = 0, best = INT32_MAX, found = 0, count = 1 << z;
-        if (moved || redraw || !complete) {
-            lv_color_t *dst = frame[front ^ 1];
-            lv_color_t empty = lv_color_hex(0x2A2A2E);
-            for (int i = 0; i < MAP_W * MAP_H; i++) dst[i] = empty;
-            for (int ty = top / TILE; ty <= (top + MAP_H - 1) / TILE; ty++)
-                for (int tx = left / TILE; tx <= (left + MAP_W - 1) / TILE; tx++) {
-                    if (tx < 0 || ty < 0 || tx >= count || ty >= count) continue;
-                    int ox = tx * TILE - left, oy = ty * TILE - top;
-                    Slot *s = findSlot(z, tx, ty);
-                    if (!s) s = fromCard(z, tx, ty);
-                    if (!s) {                                    // nächste zur Mitte zuerst laden
-                        int d = abs(ox + TILE / 2 - MAP_W / 2) + abs(oy + TILE / 2 - MAP_H / 2);
-                        if (d < best) { best = d; missX = tx; missY = ty; }
-                        continue;
-                    }
-                    found++;
-                    int x0 = max(0, ox), x1 = min(MAP_W, ox + TILE);
-                    for (int y = max(0, oy); y < min(MAP_H, oy + TILE); y++)
-                        memcpy(dst + y * MAP_W + x0, s->px + (y - oy) * TILE + (x0 - ox), (x1 - x0) * sizeof(lv_color_t));
-                }
-            const bool route = routeDraw(dst, z, left, top);
-            complete = best == INT32_MAX;
-            redraw = false;
-            lastZ = z; lastLeft = left; lastTop = top;
-            lvgl_port_lock(-1);
-            shown = found > 0 || route;
-            if (shown) { front ^= 1; lv_img_set_src(target, &img[front]); }
-            uiMapChanged();
-            lvgl_port_unlock();
-        }
-        loading = !complete && canLoad;
-        if (loading && mayLoad()) {
-            if (download(z, missX, missY)) redraw = true;
-            else retryAt = millis() + 10000;
-            lastLoad = millis();
-        }
+MapSource mapSource() { return source; }
+const String &mapTrouble() { return trouble; }
+bool mapArrived(uint8_t *data, size_t length, int z, int x, int y)
+{
+    if (delivered) return false;
+    parcel.data = data;
+    parcel.length = length;
+    parcel.tile.z = z; parcel.tile.x = x; parcel.tile.y = y;
+    delivered = true;
+    return true;
+}
+void mapPhoneSays(const String &text) { trouble = text; phoneFailed = true; }
+static bool due(uint32_t at) { return !at || (int32_t)(millis() - at) >= 0; }
+bool mapByPhone() { return bleConnected() && state.phoneMap && due(phoneRetryAt); }
+static bool waiting()
+{
+    for (const Tile &a : asked) if (a.z >= 0) return true;
+    return false;
+}
+static void askPhone(const Tile *need, int needs)
+{
+    String list;
+    for (int i = 0; i < ASK; i++) {
+        asked[i] = i < needs ? need[i] : Tile();
+        if (i < needs) list += String(i ? " " : "") + String(need[i].z) + "/" + String(need[i].x) + "/" + String(need[i].y);
     }
+    askedAt = millis();
+    bleSend("{\"t\":\"tile\",\"l\":\"" + list + "\"}");
+}
+static void say(MapSource now)
+{
+    if (source == now) return;
+    lvgl_port_lock(-1);
+    source = now;
+    uiMapChanged();
+    lvgl_port_unlock();
 }
 
-void mapBegin(lv_obj_t *image)
+int mapLoadStep()                                 // so viele ms warten bis zum nächsten Mal
 {
-    target = image;
-    for (int i = 0; i < 2; i++) {
-        frame[i] = (lv_color_t *)ps_malloc(MAP_W * MAP_H * sizeof(lv_color_t));
-        if (!frame[i]) return;
-        img[i].header.cf = LV_IMG_CF_TRUE_COLOR;
-        img[i].header.w = MAP_W;
-        img[i].header.h = MAP_H;
-        img[i].data_size = MAP_W * MAP_H * sizeof(lv_color_t);
-        img[i].data = (const uint8_t *)frame[i];
+    static uint32_t lastLoad = 0, seenAt = 0;
+    if (delivered) {
+        if (mapStore(parcel.data, parcel.length, parcel.tile)) toCard(parcel.data, parcel.length, parcel.tile);
+        free(parcel.data);
+        for (Tile &a : asked) if (a == parcel.tile) a = Tile();
+        askedAt = millis();
+        phoneRetryAt = 0;
+        lvgl_port_lock(-1);
+        trouble = "";
+        lvgl_port_unlock();
+        delivered = false;
+        mapHurry();
     }
+    lvgl_port_lock(-1);
+    const bool visible = uiMapVisible() && state.hasPos, phone = mapByPhone();
+    lvgl_port_unlock();
+    if (!visible) {
+        loading = false;
+        source = MAP_IDLE;
+        hangUp();
+        if (seenAt && millis() - seenAt > 60000) {          // rund 2 MB, die zum Beispiel der Browser brauchen kann
+            seenAt = 0;
+            mapEmpty();
+            for (Tile &m : misses) m = Tile();
+        }
+        return 200;
+    }
+    seenAt = millis() | 1;
+    if (netLeaving()) hangUp();
+    Tile need[MAX_NEED];
+    const int needs = mapNeed(need);
+    if (!needs) {
+        loading = false;
+        say(MAP_IDLE);
+        if (millis() - lastLoad > 5000) hangUp();
+        return 100;
+    }
+    for (int i = 0; i < needs; i++) if (!missing(need[i])) {
+        if (fromCard(need[i])) mapHurry();
+        return 1;
+    }
+    if (phoneFailed) {
+        phoneFailed = false;
+        for (Tile &a : asked) a = Tile();
+        phoneRetryAt = (millis() + 15000) | 1;
+        return 1;
+    }
+    if (waiting()) {
+        bool useful = false;
+        for (const Tile &a : asked) for (int i = 0; i < needs; i++) useful |= a.z >= 0 && a == need[i];
+        if (photoBusy()) askedAt = millis();                 // es kommt gerade etwas
+        if (!phone || millis() - askedAt > PATIENCE) {
+            for (Tile &a : asked) a = Tile();
+            if (phone) phoneRetryAt = (millis() + 15000) | 1;
+        } else if (!useful && millis() - askedAt > 700) askPhone(need, needs);         // die Karte wurde weitergeschoben
+    }
+    const bool wifi = netConnected() && aiPhase() != AI_WAITING && due(retryAt);
+    loading = wifi || phone;
+    say(wifi ? MAP_WIFI : phone ? MAP_PHONE : MAP_STUCK);
+    if (wifi && mayLoad()) {
+        static unsigned skip = 0;                            // eine Kachel, die es nicht gibt, hält die andern nicht auf
+        if (download(need[skip % needs])) mapHurry();
+        else { skip++; retryAt = (millis() + 10000) | 1; }   // inzwischen das Handy fragen
+        lastLoad = millis();
+        return 1;
+    }
+    if (phone && !waiting()) askPhone(need, needs);
+    return 100;
+}
+
+void mapBegin()
+{
+    if (!mapDrawBegin()) return;
     tls.useBuiltinCACertBundle();
-    xTaskCreate(mapTask, "karte", 12 * 1024, nullptr, 1, &task);
+    // Malen schreibt nie in den Flash, darum darf sein Stapel im PSRAM liegen
+    xTaskCreateWithCaps([](void *) { for (;;) ulTaskNotifyTake(pdTRUE, max((TickType_t)1, (TickType_t)pdMS_TO_TICKS(mapStep()))); }, "karte", 8 * 1024, nullptr, 1, &drawTask, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    xTaskCreate([](void *) { for (;;) delay(mapLoadStep()); }, "kacheln", 12 * 1024, nullptr, 1, &loadTask);
 }

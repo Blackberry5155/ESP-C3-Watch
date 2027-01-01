@@ -13,7 +13,7 @@ LV_FONT_DECLARE(font_digits_110);
 LV_FONT_DECLARE(font_digits_56);
 
 struct Message { uint32_t id; String src, title, body; bool chat, unread; std::vector<uint32_t> photos = {}; };   // chat: steht auch in State.chats
-static const char *const FW_VERSION = "2.20.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
+static const char *const FW_VERSION = "2.21.0";   // bei jeder Änderung erhöhen: daraus entsteht das Release auf GitHub
 // WhatsApp und Signal: Namen dauerhaft (contacts.cpp), Verlauf nur im Arbeitsspeicher
 enum ChatApp { APP_WHATSAPP, APP_SIGNAL, APP_COUNT, APP_NONE = -1 };
 struct ChatLine {
@@ -34,18 +34,17 @@ struct State {
     std::vector<Message> messages;            // neueste zuerst
     bool phoneApp = false;                    // die SmartWatch-App ist verbunden
     String navText, navDistance, navEta, navAction;
-    bool phoneNav = false, navOwn = false, navBuzz = false;     // die Handy-App kann navigieren; sie tut es gerade; kurz vor dem Abbiegen
+    bool phoneNav = false, navOwn = false, navBuzz = false, phoneMap = false;     // die Handy-App kann navigieren; sie tut es gerade; kurz vor dem Abbiegen; sie schickt Kacheln
     uint8_t navIcon[NAV_ICON * NAV_ICON / 8]; bool hasNavIcon = false;   // Pfeil aus Google Maps, 1 Bit pro Punkt
     String artist, track; bool playing = false;
     String weather;
     String forecast, events;                  // Zeilen für die Apps Wetter und Kalender, siehe tools.cpp
     bool eventsAllowed = true;                // das Handy darf den Kalender lesen
     int battery = -1; bool charging = false;
-    String lastType; uint32_t lastAt = 0;    // Diagnose: letzte Daten vom Handy
+    uint32_t lastAt = 0;                     // letzte Daten vom Handy
     float speed = 0, altitude = 0;             // vom Handy-GPS, km/h und m
     uint32_t gpsAt = 0; bool gpsWanted = false;
     double lat = 0, lon = 0; float course = -1; bool hasPos = false; uint32_t posAt = 0;
-    int mapZoom = 16;
     uint32_t timeAt = 0;                       // millis() der letzten Uhrzeit vom Handy (Anfang jeder Verbindung)
     int steps = -1;                            // heute; -1 = kein Sensor
 };
@@ -69,6 +68,8 @@ struct Settings {
     bool hour24 = true, mph = false, saver = false, wifi = true, popup = true, vibration = true;
     bool quiet = false, lockWake = false;                 // Ruhezeit; bei jedem Einschalten sperren (lock.cpp)
     int quietFrom = 22 * 60, quietTo = 7 * 60;            // Minuten seit Mitternacht
+    bool mapTurn = true;                                  // Karte: Fahrtrichtung oben statt Norden
+    int mapLook = 0;                                      // Karte: 0 = dunkel, sobald es draussen dunkel ist, 1 = hell, 2 = dunkel
     // Zifferblatt
     int face = FACE_SPORT, custom = 0, dim = 30;          // custom: Platz in faces; dim: Hintergrund so viele Prozent dunkler
     uint32_t hands = 0x3BD12F, rings = 0x3BD12F, text = 0x22E6E0;
@@ -319,18 +320,18 @@ int  aiSeconds();
 void uiAiNote(AiKind kind, const String &question, const String &text);
 void uiAiDone(AiKind kind, bool ok, const String &question, const String &text);
 
-// Karte (map.cpp)
-static const int MAP_W = 410, MAP_H = 360, MAP_Y = 142;
-void mapBegin(lv_obj_t *image);
-bool mapShown();
+// Karte (map.cpp, mapdraw.cpp, mapview.cpp), der Rest steht in map.h
+void mapBegin();
 bool mapLoading();
 bool mapOffline();                            // true = keine Verbindung mehr offen; sonst schliesst die Karte sie, siehe netLeaving()
+bool mapByPhone();                            // das Handy kann gerade Kacheln schicken
+bool mapArrived(uint8_t *data, size_t length, int z, int x, int y);      // vom Handy, aus malloc(); false = später nochmals
+void mapPhoneSays(const String &text);        // das Handy kann keine schicken
 unsigned mapStackFree();
 void mapRouteChanged();
 
 // Navigation über die Handy-App (navigate.cpp), nur unter lvgl_port_lock()
 void routeSet(const String &polyline);        // leer = keine Route
-bool routeDraw(lv_color_t *to, int z, int left, int top);       // aus dem Task der Karte, ohne Sperre; true = es gibt eine Route
 void navigateReceive(const String &kind, const String &list, int number, const String &text);
 void navigateTick();
 void navigateFind();

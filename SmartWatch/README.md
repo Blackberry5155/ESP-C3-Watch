@@ -198,14 +198,14 @@ Verkehr und Staus kennt die Navigation nicht. Die Daten stammen von OpenStreetMa
 
 Läuft am Handy Google Maps, zeigt die Uhr weiterhin auch dessen Hinweise, aber ohne Linie auf der Karte.
 
-Unten auf der Navigationsseite steht, welche Daten die Uhr zuletzt vom Handy erhalten hat.
-
 ### Karte
-Die Navigationsseite zeigt eine Karte von OpenStreetMap um die eigene Position (Norden oben, Zoom mit + und -).
-- Position: vom GPS des Handys.
-- Kartenbilder: über WLAN (unterwegs Handy-Hotspot, 2,4 GHz). Bereits geladene Ausschnitte liegen auf der SD-Karte in `/karten` und gehen auch ohne WLAN.
-- Beim Laden sieht der Server von OpenStreetMap, welcher Kartenausschnitt abgerufen wird.
-- Die Route der SmartWatch-App ist als blaue Linie eingezeichnet, auch wo Kartenbilder fehlen.
+Die Navigationsseite zeigt eine Karte von OpenStreetMap um die eigene Position. Ab Firmware 2.21.0:
+- **Antippen** öffnet sie im Vollbild. Dort mit einem Finger verschieben, mit zwei Fingern oder **+** und **−** zoomen. Der blaue Pfeil bringt sie zur eigenen Position zurück, beim Navigieren geschieht das nach 20 Sekunden von selbst. Schliessen mit **×**.
+- **Fahrtrichtung oben:** Die Karte dreht sich mit und zeigt mehr von dem, was vor dir liegt. Auch die Namen darauf drehen sich, denn sie sind Teil der Bilder.
+- **Zoom:** beim Navigieren von selbst näher vor dem Abbiegen und weiter weg auf langen Strecken. Wer selbst zoomt, behält seine Stufe eine Minute lang.
+- **Hell, dunkel oder automatisch** (dunkel, sobald es draussen dunkel ist) und das Mitdrehen sind unter **Mehr → Einstellungen** und in der Handy-App (ab 1.19.0) unter **Anpassen** wählbar.
+- **Kartenbilder** kommen von der SD-Karte, sonst über WLAN, sonst über Bluetooth vom Handy (ab App 1.19.0, langsamer). Geladene Ausschnitte bleiben auf der SD-Karte in `/karten` und gehen danach auch ohne Verbindung. Fehlen Bilder, steht der Grund auf der Karte; die Route ist trotzdem zu sehen.
+- Die Position kommt vom GPS des Handys; ein grauer Punkt heisst, dass sie veraltet ist. Der Server von OpenStreetMap sieht, welcher Ausschnitt abgerufen wird.
 
 ## Update
 Die Version der Uhr steht unter **Mehr**. In der Handy-App unter **Update** (Display der Uhr dabei einschalten):

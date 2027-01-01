@@ -439,6 +439,19 @@ class BleLink(private val context: Context, private val scope: CoroutineScope, p
         }
     }
 
+    /** Kartenbilder, um die die Uhr gebeten hat, alle in einem Auftrag. Gegenstück: photo.cpp */
+    suspend fun tiles(some: List<Pair<MapTile, ByteArray>>) = transfer("Karte") {
+        orStop {
+            for ((t, png) in some) {
+                command("MAP ${t.z} ${t.x} ${t.y} ${png.size}")
+                expect("OK 0", 15)
+                push(png) {}
+                command("END")
+                expect("DONE", 15)
+            }
+        }
+    }
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, state: Int) {
             if (g !== gatt) return

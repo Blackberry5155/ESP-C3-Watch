@@ -21,7 +21,8 @@ data class Look(
     val replies: List<String> = listOf("Ja", "Nein", "OK", "Danke!", "Bin unterwegs", "Melde mich später"),
     val apps: List<String> = WatchApp.FIRST, val alarms: List<WakeTime> = emptyList(), val notes: List<Memo> = emptyList(),
     val timers: List<Countdown> = listOf(Countdown(540, "Pasta"), Countdown(2700, "Wäsche")), val faces: List<FaceLayout> = emptyList(), val custom: Int = 0,
-    val quiet: Boolean = false, val quietFrom: Int = 22 * 60, val quietTo: Int = 7 * 60, val lockWake: Boolean = false
+    val quiet: Boolean = false, val quietFrom: Int = 22 * 60, val quietTo: Int = 7 * 60, val lockWake: Boolean = false,
+    val mapLook: Int = 0, val mapTurn: Boolean = true
 ) {
     /** null: eines der drei fest gezeichneten Zifferblätter. */
     val layout: FaceLayout? get() = if (face == CUSTOM) faces.getOrNull(custom) else FaceLayout.BUILT_IN.getOrNull(face - AGENDA)
@@ -52,7 +53,7 @@ data class Look(
         "saver" to saver, "wifi" to wifi, "popup" to popup, "vibration" to vibration, "replies" to replies.joinToString("\n"),
         "apps" to apps.joinToString("\n"), "alarms" to alarms.joinToString("\n") { "${it.minutes}:${it.days}:${if (it.on) 1 else 0}" }, "notes" to joined(notes),
         "timers" to timers.joinToString("\n") { "${it.seconds}:${it.name}" }, "faces" to faces.joinToString("\n") { it.text() }, "custom" to custom,
-        "quiet" to quiet, "quietFrom" to quietFrom, "quietTo" to quietTo, "lockWake" to lockWake
+        "quiet" to quiet, "quietFrom" to quietFrom, "quietTo" to quietTo, "lockWake" to lockWake, "mapLook" to mapLook, "mapTurn" to mapTurn
     )
 
     companion object {
@@ -60,6 +61,8 @@ data class Look(
         val NAMES = listOf("Sport", "Digital", "Schlicht")
         /** Ab dieser Firmware: Timer mit Namen, eigene Zifferblätter, Ruhezeit und Sperre. */
         const val FIRMWARE = "2.6.0"
+        /** Ab dieser Firmware lässt sich die Karte einstellen. */
+        const val MAP_FIRMWARE = "2.21.0"
         const val MAX_TIMERS = 8
         const val MAX_FACES = 6
         const val MAX_REPLIES = 8
@@ -101,7 +104,8 @@ data class Look(
                     if (seconds != null && seconds in 1 until 24 * 3600) Countdown(seconds, line.substringAfter(':')) else null
                 } else d.timers,
                 j.optString("faces").split('\n').mapNotNull(FaceLayout::parse), j.optInt("custom").coerceIn(0, MAX_FACES - 1),
-                j.optBoolean("quiet"), j.optInt("quietFrom", d.quietFrom).coerceIn(0, 1439), j.optInt("quietTo", d.quietTo).coerceIn(0, 1439), j.optBoolean("lockWake")
+                j.optBoolean("quiet"), j.optInt("quietFrom", d.quietFrom).coerceIn(0, 1439), j.optInt("quietTo", d.quietTo).coerceIn(0, 1439), j.optBoolean("lockWake"),
+                j.optInt("mapLook").coerceIn(0, 2), j.optBoolean("mapTurn", true)
             )
         }
     }

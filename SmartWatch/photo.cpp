@@ -5,12 +5,14 @@
 
 // Der Bluetooth-Task füllt nur den Speicher, den Rest macht loop().
 // "PIC <Nummer> <Bytes>" -> "OK 0"; Daten -> "OK <Bytes>"; "END" -> "DONE"
+// "MAP <z> <x> <y> <Bytes>": ebenso eine Kachel für die Karte (map.cpp)
 enum Phase { IDLE, ASKED, RECEIVING, COMPLETE };
 static const uint32_t MAX_BYTES = 400000, PATIENCE = 15000;
 static volatile Phase phase = IDLE;
 static volatile uint32_t wanted = 0;              // dieses Foto ist offen und noch nicht da; 0 = keines
 static volatile uint32_t incoming = 0, total = 0, received = 0, lastAt = 0;
 static uint32_t acked = 0;
+static int tile[3];                               // incoming == 0: diese Kachel
 static uint8_t *buffer = nullptr;
 static uint32_t askedAt = 0;
 static lv_obj_t *waiting;
@@ -29,6 +31,15 @@ bool photoControl(const String &cmd)
         else if (!id || id != wanted) bleOtaReport("ERR Das Foto ist an der Uhr nicht mehr offen");
         else if (!bytes || bytes > MAX_BYTES) bleOtaReport("ERR Ungültiges Foto");
         else { incoming = id; total = bytes; lastAt = millis(); phase = ASKED; }
+        return true;
+    }
+    if (cmd.startsWith("MAP ")) {
+        int z, x, y;
+        unsigned bytes;
+        if (phase == ASKED || phase == COMPLETE) bleOtaReport("ERR Die Uhr ist noch beschäftigt");
+        else if (sscanf(cmd.c_str() + 4, "%d %d %d %u", &z, &x, &y, &bytes) != 4 || z < 0 || z > 18 || x < 0 || y < 0 || x >> z || y >> z ||
+                 !bytes || bytes > MAX_BYTES) bleOtaReport("ERR Ungültige Kachel");
+        else { tile[0] = z; tile[1] = x; tile[2] = y; incoming = 0; total = bytes; lastAt = millis(); phase = ASKED; }
         return true;
     }
     if (phase != RECEIVING) return false;
@@ -56,6 +67,11 @@ void photoPoll()
         lastAt = millis();
         phase = buffer ? RECEIVING : IDLE;
         bleOtaReport(buffer ? "OK 0" : "ERR Zu wenig Speicher");
+    } else if (phase == COMPLETE && !incoming) {
+        if (!mapArrived(buffer, total, tile[0], tile[1], tile[2])) return;     // die letzte wird noch gelesen
+        buffer = nullptr;
+        phase = IDLE;
+        bleOtaReport("DONE");
     } else if (phase == COMPLETE) {
         lvgl_port_lock(-1);
         if (incoming == wanted) { wanted = 0; (large ? pictureLarge : pictureData)(buffer, total); }      // gehört jetzt files.cpp

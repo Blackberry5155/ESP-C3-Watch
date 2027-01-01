@@ -15,11 +15,10 @@ static lv_obj_t *speedValue, *speedUnit, *speedInfo, *settingsList;
 static float speedMax = 0;
 static void (*setBrightness)(int);
 static const uint32_t CYAN = 0x22E6E0;
-static lv_obj_t *titles[T_COUNT], *navArrow, *navHead, *navIcon, *navInfo, *navFind[2], *navMore;
-static lv_obj_t *mapImg, *mapDot, *mapHeading, *mapCredit, *mapZoom[2];
+static lv_obj_t *titles[T_COUNT], *navArrow, *navHead, *navIcon, *navFind[2], *navMore;
 static lv_point_t headingPts[2];
 static lv_point_t arrowPts[8], headPts[3];
-static lv_obj_t *msgList, *navDist, *navText, *navEta, *musicTrack, *musicArtist;
+static lv_obj_t *msgList, *navDist, *navText, *musicTrack, *musicArtist;
 static lv_obj_t *swLabel, *wifiLabel;
 lv_obj_t *overlay = nullptr;
 static lv_obj_t *aiList, *aiQuestion, *aiAnswer;
@@ -253,6 +252,7 @@ static void showPage(int page, Way way = STILL)
     if (pageFrom < 0) pageFrom = old;
     pageWay = way;
     if (page == T_NAV && old != page) mapSince = millis();
+    if (old == T_NAV) mapViewSmall();
     if (old == T_TOOL && way >= TO_RIGHT && !oldPage.data && uiMayMove() && !lockActive() && !leaving) motionTake(tiles[T_TOOL], oldPage);
     if (old == T_TOOL && tool && tool->close) tool->close();
     current = page;
@@ -307,6 +307,7 @@ static void onGesture(lv_event_t *)
         nextWay = dir == LV_DIR_RIGHT ? TO_RIGHT : TO_BOTTOM;
         closeOverlay();
         if (dir == LV_DIR_BOTTOM) showPage(T_CLOCK, FROM_TOP);
+    } else if (dir == LV_DIR_RIGHT && current == T_NAV && mapViewSmall()) {
     } else if (dir == LV_DIR_BOTTOM && current != T_CLOCK) showPage(T_CLOCK, FROM_TOP);
     else if (side && current == T_CLOCK) showPage(T_APPS, dir == LV_DIR_LEFT ? FROM_RIGHT : FROM_LEFT);
     else if (dir == LV_DIR_RIGHT) showPage(current == T_APPS ? T_CLOCK : T_APPS, TO_RIGHT);
@@ -755,9 +756,6 @@ void uiNavChanged()
     if (active) drawArrow(state.navAction);
     lv_label_set_text(navDist, active ? state.navDistance.c_str() : "");
     lv_label_set_text(navText, active ? state.navText.c_str() : "");
-    lv_label_set_text(navEta, state.navEta.length() ? ((state.navAction == "arrive" && !state.navDistance.length() ? "" : "Ankunft ") + state.navEta).c_str() : "");
-    if (state.navEta.length()) lv_obj_clear_flag(navEta, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(navEta, LV_OBJ_FLAG_HIDDEN);
     static bool wasActive = false;
     static String lastText;
     if (active && !wasActive && !lockActive()) showPage(T_NAV, FROM_BOTTOM);
@@ -766,39 +764,9 @@ void uiNavChanged()
     if (active && (!wasActive || (state.navOwn ? state.navBuzz : state.navText != lastText))) { uiWake(); vibrate(VIB_SHORT); }
     lastText = state.navText;
     wasActive = active;
+    uiMapChanged();
 }
 bool uiMapVisible() { return screenOn && current == T_NAV; }
-void uiMapChanged()                               // Karte, Positionspunkt und Hinweistext
-{
-    bool map = mapShown() && state.hasPos, heading = map && state.course >= 0;
-    for (lv_obj_t *o : { mapImg, mapDot, mapCredit, mapZoom[0], mapZoom[1] }) {
-        if (map) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (heading) {
-        float a = state.course * (float)M_PI / 180;
-        lv_point_t p[2] = { { MAP_W / 2, MAP_Y + MAP_H / 2 },
-            { (lv_coord_t)(MAP_W / 2 + 34 * sinf(a)), (lv_coord_t)(MAP_Y + MAP_H / 2 - 34 * cosf(a)) } };
-        setLine(mapHeading, headingPts, p, 2);
-        lv_obj_clear_flag(mapHeading, LV_OBJ_FLAG_HIDDEN);
-    } else lv_obj_add_flag(mapHeading, LV_OBJ_FLAG_HIDDEN);
-    bool fresh = state.posAt && millis() - state.posAt < 10000;
-    lv_obj_set_style_bg_color(mapDot, lv_color_hex(fresh ? 0x1A73E8 : 0x777777), 0);     // grau = Position veraltet
-
-    if (map) { lv_obj_add_flag(navInfo, LV_OBJ_FLAG_HIDDEN); return; }
-    lv_obj_clear_flag(navInfo, LV_OBJ_FLAG_HIDDEN);
-    String d = !bleConnected() ? "Kein Handy verbunden"
-             : !state.hasPos ? "Karte: warte auf GPS vom Handy..."
-             : mapLoading() ? "Karte wird geladen..."
-             : !netConnected() && settings.wifi && !settings.saver && millis() - mapSince < 15000 ? "WLAN verbindet sich..."
-             : !netConnected() ? "Für die Karte braucht die Uhr WLAN, zum Beispiel den Hotspot vom Handy."
-             : "Karte nicht erreichbar, neuer Versuch folgt.";
-    if (bleConnected() && state.lastAt) d += "\n\nZuletzt: " + state.lastType + " vor " + String((millis() - state.lastAt) / 1000) + " s";
-    setText(navInfo, d.c_str());
-}
-static void onZoom(lv_event_t *e)
-{
-    state.mapZoom = constrain(state.mapZoom + (int)(intptr_t)lv_event_get_user_data(e), 12, 18);
-}
 // Seite Musik: steuert das Handy, oder den Lautsprecher der Uhr, solange dort etwas spielt
 static lv_obj_t *musicBar, *musicVolume, *musicEnd;
 static bool onWatch = false;                      // die Seite zeigt gerade die Musik der Uhr
@@ -1431,7 +1399,9 @@ static void wifiFor(bool now)                     // now: gleich einschalten, ni
     if (overlay != scanOverlay) scanOverlay = nullptr;
     const bool allowed = settings.wifi && !settings.saver;
     const bool browsing = uiBrowserVisible() && lv_disp_get_inactive_time(nullptr) < 60000;      // beim langen Lesen aus
-    if (now || browsing || uiMapVisible() || filesActive() || connectTimer || filesTimer) wifiUsedAt = millis() | 1;
+    // Schickt das Handy die Karte, hat das WLAN 20 Sekunden Zeit, sich zu verbinden
+    const bool map = uiMapVisible() && (netConnected() || millis() - mapSince < 20000 || !mapByPhone());
+    if (now || browsing || map || filesActive() || connectTimer || filesTimer) wifiUsedAt = millis() | 1;
     else if (wifiUsedAt && millis() - wifiUsedAt > 20000) wifiUsedAt = 0;             // kurz weg und zurück: verbunden bleiben
     const bool noTime = time(nullptr) < 1700000000;                                   // Uhrzeit aus dem Internet
     netEnable(allowed && (wifiUsedAt || noTime || scanOverlay));
@@ -1624,6 +1594,13 @@ static void buildSettings()
     slider("Schrittziel", &goal, 1000, 30000);
     toggle("24-Stunden-Format", &settings.hour24);
     toggle("Tempo in mph", &settings.mph);
+    toggle("Karte dreht sich mit", &settings.mapTurn);
+    static const char *const LOOKS[] = { "Karte: automatisch", "Karte: hell", "Karte: dunkel" };
+    button(settingsList, LOOKS[settings.mapLook], [](lv_event_t *e) {
+        settings.mapLook = (settings.mapLook + 1) % 3;
+        lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), LOOKS[settings.mapLook]);
+        settingsChanged(false);
+    }, nullptr, 350);
     static const char *const FACES[FACE_CUSTOM] = { "Sport", "Digital", "Schlicht", "Termine", "Groß", "Klassisch" };
     const int count = FACE_CUSTOM + settings.faces.size();          // danach die selbst gestalteten
     lv_obj_t *c = card("Zifferblatt", 60 + (count + 1) / 2 * 68);
@@ -1876,7 +1853,7 @@ static void updateTopBar()                        // aus tick(): Akku und blauer
         if (on) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
     };
     setText(lblTopBattery, ((state.charging ? LV_SYMBOL_CHARGE " " : "") + String(max(state.battery, 0)) + "%").c_str());
-    const lv_color_t color = darkBattery && !overlay && !alarmRinging() ? lv_color_black() : lv_color_white();
+    const lv_color_t color = (darkBattery || (current == T_NAV && mapViewBright())) && !overlay && !alarmRinging() ? lv_color_black() : lv_color_white();
     if (lv_obj_get_style_text_color(lblTopBattery, 0).full != color.full) {
         lv_obj_set_style_text_color(lblTopBattery, color, 0);
         lv_obj_set_style_bg_opa(lblTopBattery, color.full ? LV_OPA_70 : LV_OPA_TRANSP, 0);
@@ -2086,11 +2063,6 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
 
     p = tiles[T_NAV];                                       // feste Positionen wegen des Pfeils
     lv_obj_clear_flag(p, LV_OBJ_FLAG_SCROLLABLE);
-    mapImg = lv_img_create(p);
-    lv_obj_set_pos(mapImg, 0, MAP_Y);
-    mapHeading = line(p, nullptr, 8, 0x1A73E8);
-    mapDot = box(p, 26, 26, 13, 0x1A73E8, 0xFFFFFF, 4);
-    lv_obj_set_pos(mapDot, MAP_W / 2 - 13, MAP_Y + MAP_H / 2 - 13);
     navArrow = line(p, nullptr, 13, 0xFFFFFF);
     navHead = line(p, nullptr, 13, 0xFFFFFF);
     navIcon = lv_img_create(p);                             // Pfeil aus Google Maps
@@ -2108,29 +2080,11 @@ void uiBegin(void (*screenPower)(bool), void (*brightness)(int))
         lv_obj_set_height(navFind[i], 64);
         lv_obj_set_pos(navFind[i], i ? 211 : 23, 62);
     }
-    navInfo = wrapped(p, "", &font_de_20, 0x999999);
-    lv_obj_align(navInfo, LV_ALIGN_TOP_MID, 0, 220);
-    navEta = label(p, "");
-    mapCredit = label(p, "© OpenStreetMap");
-    for (lv_obj_t *o : { navEta, mapCredit }) {              // lesbar auf der hellen Karte
-        lv_obj_set_style_bg_color(o, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(o, LV_OPA_70, 0);
-        lv_obj_set_style_radius(o, 12, 0);
-        lv_obj_set_style_pad_hor(o, 10, 0);
-        lv_obj_set_style_pad_ver(o, 2, 0);
-    }
-    lv_obj_set_pos(navEta, 12, MAP_Y + 10);
-    lv_obj_align(mapCredit, LV_ALIGN_TOP_MID, 0, 454);
-    for (int i = 0; i < 2; i++) {
-        lv_obj_t *b = button(p, i ? LV_SYMBOL_MINUS : LV_SYMBOL_PLUS, onZoom, (void *)(intptr_t)(i ? -1 : 1), 56);
-        lv_obj_set_height(b, 56);
-        lv_obj_set_pos(b, 344, MAP_Y + 90 + i * 70);
-        mapZoom[i] = b;
-    }
-    navMore = button(p, LV_SYMBOL_LIST, [](lv_event_t *) { navigateMenu(); }, nullptr, 56);
+    lv_obj_t *map = mapViewBuild(p);
+    navMore = button(map, LV_SYMBOL_LIST, [](lv_event_t *) { navigateMenu(); }, nullptr, 56);
     lv_obj_set_height(navMore, 56);
-    lv_obj_set_pos(navMore, 344, MAP_Y + 230);
-    mapBegin(mapImg);
+    lv_obj_align(navMore, LV_ALIGN_RIGHT_MID, -10, 116);
+    mapBegin();
     uiMapChanged();
 
     p = page(tiles[T_SPEED], "Tempo");

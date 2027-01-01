@@ -247,7 +247,6 @@ void gbHandleLine(const std::string &line)
     uint32_t id = strtoul(f["id"].c_str(), nullptr, 10);
     if (type == "vack") { aiAck(id, strtoul(f["o"].c_str(), nullptr, 10)); return; }
     if (type == "contact") { contactsReceive(f["a"].toInt(), f["n"]); return; }
-    state.lastType = type;
     state.lastAt = millis();
     Serial.printf("GB: %s\n", type.c_str());
 
@@ -294,6 +293,8 @@ void gbHandleLine(const std::string &line)
         uiNavChanged();
     } else if (type == "route") {
         routeSet(f["p"]);
+    } else if (type == "tile") {
+        mapPhoneSays(f["msg"]);
     } else if (type == "dest") {
         navigateReceive(f["s"], f["list"], f["r"].toInt(), f["msg"]);
     } else if (type == "musicinfo") {
@@ -341,6 +342,7 @@ void gbHandleLine(const std::string &line)
     } else if (type == "hello") {
         state.phoneApp = true;
         state.phoneNav = f.count("nav");
+        state.phoneMap = f.count("map");
         stepsReport();
         if (f.count("apps")) appsReport(f["apps"]);              // vor den Einstellungen: darin stehen die Kennungen
         settingsReport();

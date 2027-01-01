@@ -2,6 +2,7 @@
 // Liegt in der Überlagerung, aus der es kommt, und geht darum mit ihr zu (Anruf, Wecker, Nachricht).
 #include "lvgl_v8_port.h"
 #include "ui_kit.h"
+#include "pixels.h"
 
 static const int W = 410, H = 502;
 static const float MOST = 6, TAPPED = 2.5f;       // 1 = das ganze Foto passt gerade auf das Display
@@ -29,9 +30,6 @@ static void keepInside(float z, float &x, float &y)
 }
 
 // ---------- Malen ----------
-static inline uint32_t spread(uint16_t c) { c = c >> 8 | c << 8; return (c | (uint32_t)c << 16) & 0x07E0F81F; }
-static inline uint16_t pack(uint32_t c) { c |= c >> 16; return (uint16_t)c >> 8 | (uint16_t)(c << 8); }
-static inline uint32_t blend(uint32_t a, uint32_t b, uint32_t part) { return (a + ((b - a) * part >> 5)) & 0x07E0F81F; }     // part: 0 bis 31
 static void paint(bool fine)
 {
     keepInside(zoom, midX, midY);

@@ -10,13 +10,13 @@ static const struct { const char *name; bool Settings::*value; } FLAGS[] = {
     { "hour24", &Settings::hour24 }, { "mph", &Settings::mph }, { "saver", &Settings::saver }, { "wifi", &Settings::wifi },
     { "popup", &Settings::popup }, { "vibration", &Settings::vibration }, { "seconds", &Settings::seconds }, { "digital", &Settings::digital },
     { "steps", &Settings::steps }, { "weather", &Settings::weather }, { "battery", &Settings::battery }, { "messages", &Settings::messages },
-    { "date", &Settings::date }, { "quiet", &Settings::quiet }, { "lockWake", &Settings::lockWake },
+    { "date", &Settings::date }, { "quiet", &Settings::quiet }, { "lockWake", &Settings::lockWake }, { "mapTurn", &Settings::mapTurn },
 };
 static const struct { const char *name; int Settings::*value; int lo, hi; } NUMBERS[] = {
     { "brightness", &Settings::brightness, 10, 100 }, { "timeout", &Settings::timeout, 10, 300 }, { "goal", &Settings::goal, 1000, 30000 },
     { "face", &Settings::face, 0, FACE_COUNT - 1 }, { "dim", &Settings::dim, 0, 80 },
     { "quietFrom", &Settings::quietFrom, 0, 1439 }, { "quietTo", &Settings::quietTo, 0, 1439 }, { "custom", &Settings::custom, 0, (int)MAX_FACES - 1 },
-    { "volume", &Settings::volume, 0, 100 },
+    { "volume", &Settings::volume, 0, 100 }, { "mapLook", &Settings::mapLook, 0, 2 },
 };
 static const struct { const char *name; uint32_t Settings::*value; } COLORS[] = {
     { "hands", &Settings::hands }, { "rings", &Settings::rings }, { "text", &Settings::text },

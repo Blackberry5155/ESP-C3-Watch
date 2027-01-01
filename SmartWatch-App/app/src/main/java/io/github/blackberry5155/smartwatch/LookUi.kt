@@ -117,6 +117,14 @@ internal val COLORS = listOf(0xFFFFFF, 0x22E6E0, 0x2F9BFF, 0x7A5CFF, 0xE05CFF, 0
             }
             Replies(look.replies) { all -> p.change { it.copy(replies = all) } }
             if (p.new) Quiet(look, p.change)
+            if (p.watch.firmware.let { !it.isNullOrEmpty() && !Protocol.isNewer(Look.MAP_FIRMWARE, it) }) Card {
+                Title("Karte")
+                Row(Modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(8.dp)) {
+                    listOf("Automatisch", "Hell", "Dunkel").forEachIndexed { i, name -> FilterChip(look.mapLook == i, { p.change { it.copy(mapLook = i) } }, { Text(name) }, Modifier.heightIn(min = 48.dp)) }
+                }
+                Small("Automatisch heisst: dunkel, sobald es draussen dunkel ist.")
+                Toggle("Dreht sich in Fahrtrichtung", look.mapTurn) { on -> p.change { it.copy(mapTurn = on) } }
+            }
             Card {
                 Title("Einstellungen der Uhr")
                 Slide("Helligkeit", look.brightness, 10, 100, 5, { "$it %" }) { v -> p.change { it.copy(brightness = v) } }

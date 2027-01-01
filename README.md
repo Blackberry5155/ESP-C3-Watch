@@ -11,7 +11,7 @@ Eigene Smartwatch-Software für die **Waveshare ESP32-S3-Touch-AMOLED-2.06**, da
 - **Fotos:** was dir jemand schickt, an der Uhr mit **Foto ansehen** öffnen und durch Antippen vergrössern. Das geht auch mit Bildern auf der SD-Karte
 - **Anrufe:** Vibration und Anzeige, auch wenn die Uhr schläft
 - **Gemini:** Frage sprechen oder tippen, die Antwort steht auf der Uhr. Läuft über die Gemini-App am Handy, ohne API-Schlüssel
-- **Navigation:** Ziel an der Uhr oder am Handy suchen, Auto, Fahrrad oder zu Fuss. Die Uhr zeigt Pfeil, Ankunft und die Route auf der Karte, auf Wunsch sagt das Handy die Abbiegungen an. Ohne Google Maps, auch ohne Internet
+- **Navigation:** Ziel an der Uhr oder am Handy suchen, Auto, Fahrrad oder zu Fuss. Die Uhr zeigt Pfeil, Ankunft und die Route auf der Karte, auf Wunsch sagt das Handy die Abbiegungen an. Die Karte gibt es hell und dunkel, sie dreht sich mit und lässt sich im Vollbild verschieben und zoomen. Ohne Google Maps, auch ohne Internet
 - **Alltag:** Schritte, Tempo, Musik, Wecker, Taschenlampe, Stoppuhr, mehrere Timer mit Namen und Handysuche
 - **Dateien:** Bilder, Texte und Musik auf der SD-Karte ansehen und abspielen, an der Uhr und in der App. Kopieren in beide Richtungen und Löschen
 - **Mikrofon:** Aufnahmen auf die SD-Karte, an der Uhr anhören oder aufs Handy kopieren
@@ -98,7 +98,7 @@ Das solltest du wissen:
 - **Dateien in der App:** Dein gekoppeltes Handy sieht die SD-Karte auch bei gesperrter Uhr. Angesehenes bleibt im Zwischenspeicher der App, höchstens 500 MB.
 - **Firmware:** Die Uhr prüft keine Signatur. Installiere eigene `.bin`-Dateien nur, wenn du weisst, woher sie kommen.
 - **Koppeln:** Fragt Android dabei nicht nach dem Code, brich ab. Dann ist es vielleicht nicht deine Uhr.
-- **Andere Dienste:** Das Wetter kommt von open-meteo.com (Standort auf etwa einen Kilometer gerundet), die Karte von OpenStreetMap. Beide sehen, welche Gegend abgefragt wird. Bei der Navigation sieht photon.komoot.io den Suchtext und deinen ungefähren Standort, routing.openstreetmap.de Start und Ziel und overpass-api.de die Gegend, die du für unterwegs speicherst. Mit **Nur ohne Internet** bleiben Suche und Route am Handy. Termine gehen nur per Bluetooth an die Uhr.
+- **Andere Dienste:** Das Wetter kommt von open-meteo.com (Standort auf etwa einen Kilometer gerundet), die Karte von OpenStreetMap. Beide sehen, welche Gegend abgefragt wird. Bei der Navigation sieht photon.komoot.io den Suchtext und deinen ungefähren Standort, routing.openstreetmap.de Start und Ziel und overpass-api.de die Gegend, die du für unterwegs speicherst. Mit **Nur ohne Internet** bleiben Suche und Route am Handy. Die Kartenbilder laden Uhr oder Handy trotzdem; das Handy behält davon bis zu 60 MB, höchstens 30 Tage lang. Termine gehen nur per Bluetooth an die Uhr.
 - **Stören:** Ein Gerät in der Nähe kann die Verbindung stören oder die Uhr aufwecken, aber keine Daten lesen.
 
 Eine Lücke gefunden? Bitte nicht als öffentliches Issue melden, sondern unter **Security → Report a vulnerability**, falls angeboten.

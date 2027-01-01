@@ -399,7 +399,7 @@ void blePoll(void (*handler)(const std::string &))
     if (greet) {
         greet = false;
         toldAsleep = bleShortVisit;
-        state.phoneApp = state.phoneNav = false;                   // bis sich die App meldet
+        state.phoneApp = state.phoneNav = state.phoneMap = false;                   // bis sich die App meldet
         std::string hello = std::string("{\"t\":\"ver\",\"fw\":\"2v20\",\"hw\":\"SMARTWATCH\",\"app\":\"") + FW_VERSION + "\"" +
                             (bleShortVisit ? ",\"sleep\":true}" : "}") + "\r\n";
         xSemaphoreTake(txLock, portMAX_DELAY);    // vor allem anderen und auch bei voller Schlange: Sonst hält die App uns für schlafend

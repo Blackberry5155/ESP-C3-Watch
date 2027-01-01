@@ -82,6 +82,11 @@ void zoomNote(const char *text);
 bool zoomClose();                                 // false = es war nicht offen
 bool zoomPinched();                               // zwei Finger: das ist kein Wischen
 
+// Die Karte der Navigation (mapview.cpp)
+lv_obj_t *mapViewBuild(lv_obj_t *page);           // gibt die Fläche zurück, auf der die Karte liegt
+bool mapViewSmall();                              // Vollbild schliessen; false = war nicht offen
+bool mapViewBright();                             // eine helle Karte füllt das Display
+
 // Die Seite einer Datei (files.cpp); fileShowTick() ruft die App auf, aus der sie kommt
 void fileShow(const String &path, uint32_t size, uint32_t time);
 void fileShowTick();

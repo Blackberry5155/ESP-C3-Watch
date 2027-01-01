@@ -357,6 +357,15 @@ class AndroidTest {
 
     // ---------- Anpassen ----------
     private val fresh get() = connected.copy(firmware = "2.3.0")
+    @Test fun karteEinstellen() {
+        var look = Look()
+        page("karte", 2, false, connected.copy(firmware = "2.21.0"), true, look = Customizer.State(look), change = { look = it(look) }) {
+            compose.onNodeWithText("Dreht sich in Fahrtrichtung").performScrollTo().performClick(); assertFalse(look.mapTurn)
+            compose.onNodeWithText("Dunkel").performScrollTo().performClick(); assertEquals(2, look.mapLook)
+        }
+        assertEquals(look, Look.from(org.json.JSONObject(look.fields())))
+    }
+    @Test fun karteAlteUhr() { page("karte-alt", 2, true, connected.copy(firmware = "2.20.0"), true, look = Customizer.State(Look())) { compose.onNodeWithText("Dreht sich in Fahrtrichtung").assertDoesNotExist() } }
     @Test fun anpassen() {
         var look = Look(bg = "d0000001")
         page("anpassen", 2, true, fresh, true, look = Customizer.State(look), change = { look = it(look) }) {

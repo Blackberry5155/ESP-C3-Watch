@@ -69,6 +69,7 @@ class BleLinkTest {
                 "ACK" -> acked = p[1].toInt()
                 "STOP" -> { sending = null; size = -1 }
                 "PIC" -> if (p[1] != "7") answer(g, "ERR Das Foto ist an der Uhr nicht mehr offen") else { got.reset(); stored = 0; size = p[2].toInt(); name = "foto"; answer(g, "OK 0") }
+                "MAP" -> { got.reset(); stored = 0; size = p[2].split(' ').last().toInt(); name = "${p[1]} ${p[2]}"; answer(g, "OK 0") }
                 "PUT" -> { got.reset(); stored = 0; size = p[1].toInt(); name = p[2]; answer(g, "OK 0") }
                 "END" -> { card[name] = got.toByteArray(); answer(g, "DONE") }
                 "DEL" -> answer(g, if (card.remove(p[1]) == null) "ERR Die Datei gibt es nicht mehr" else "DONE")
@@ -190,6 +191,12 @@ class BleLinkTest {
         ble.photo(7, song.copyOf(30_001)); assertArrayEquals(song.copyOf(30_001), Watch.card["foto"])
         assertEquals("Das Foto ist an der Uhr nicht mehr offen.", runCatching { ble.photo(8, song) }.exceptionOrNull()!!.message)
         ble.photo(7, song.copyOf(500)); assertEquals(500, Watch.card["foto"]!!.size)
+    }
+    @Test fun kartenbilder() = runBlocking {
+        ready()
+        val a = song.copyOf(9_000); val b = song.copyOfRange(9_000, 9_300)
+        ble.tiles(listOf(MapTile(16, 34122, 23064) to a, MapTile(17, 1, 2) to b))
+        assertArrayEquals(a, Watch.card["16 34122 23064 9000"]); assertArrayEquals(b, Watch.card["17 1 2 300"])
     }
     @Test fun verlorenesPaket() = runBlocking {
         ready()

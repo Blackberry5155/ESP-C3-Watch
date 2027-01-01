@@ -3,10 +3,10 @@
 #include <vector>
 #include "lvgl_v8_port.h"
 #include "ui_kit.h"
+#include "map.h"
 
 // ---------- Route auf der Karte ----------
-static const int FINE = 18;                       // gespeichert in Bildpunkten dieser Zoomstufe
-struct Point { int32_t x, y; };
+struct Point { int32_t x, y; };                   // in Bildpunkten der Zoomstufe FINE
 static std::vector<Point> route;
 
 void routeSet(const String &p)
@@ -27,8 +27,9 @@ void routeSet(const String &p)
             at[k] += v & 1 ? ~(int32_t)(v >> 1) : (int32_t)(v >> 1);
         }
         if (abs(at[0]) > 8500000 || abs(at[1]) > 18000000) { fresh.clear(); break; }
-        const double n = 256.0 * (1 << FINE), r = at[0] * 1e-5 * M_PI / 180;
-        fresh.push_back({ (int32_t)((at[1] * 1e-5 + 180) / 360 * n), (int32_t)((1 - asinh(tan(r)) / M_PI) / 2 * n) });
+        double x, y;
+        mapWorld(at[0] * 1e-5, at[1] * 1e-5, x, y);
+        fresh.push_back({ (int32_t)x, (int32_t)y });
     }
 done:
     route.swap(fresh);
@@ -36,11 +37,11 @@ done:
 }
 
 // Strecke a-b als Reihe von Scheiben, vorher auf den sichtbaren Teil gekürzt
-static void stroke(lv_color_t *to, float ax, float ay, float bx, float by, int radius, lv_color_t color)
+static void stroke(lv_color_t *to, int w, int h, float ax, float ay, float bx, float by, int radius, lv_color_t color)
 {
     float t0 = 0, t1 = 1;
     const float dx = bx - ax, dy = by - ay, p[4] = { -dx, dx, -dy, dy };
-    const float q[4] = { ax + radius, MAP_W + radius - ax, ay + radius, MAP_H + radius - ay };
+    const float q[4] = { ax + radius, w + radius - ax, ay + radius, h + radius - ay };
     for (int i = 0; i < 4; i++) {
         if (p[i] == 0) { if (q[i] < 0) return; continue; }
         const float t = q[i] / p[i];
@@ -52,23 +53,24 @@ static void stroke(lv_color_t *to, float ax, float ay, float bx, float by, int r
         const float t = t0 + (t1 - t0) * i / steps;
         const int x = lroundf(ax + dx * t), y = lroundf(ay + dy * t);
         for (int v = -radius; v <= radius; v++) {
-            if (y + v < 0 || y + v >= MAP_H) continue;
-            const int w = (int)sqrtf(radius * (radius + 1) - v * v);
-            for (int u = max(0, x - w); u <= min(MAP_W - 1, x + w); u++) to[(y + v) * MAP_W + u] = color;
+            if (y + v < 0 || y + v >= h) continue;
+            const int wide = (int)sqrtf(radius * (radius + 1) - v * v);
+            for (int u = max(0, x - wide); u <= min(w - 1, x + wide); u++) to[(y + v) * w + u] = color;
         }
     }
 }
-bool routeDraw(lv_color_t *to, int z, int left, int top)
+void routeDraw(lv_color_t *to, const MapView &v)
 {
     lvgl_port_lock(-1);
     const std::vector<Point> r = route;           // ab hier ohne Sperre, das Zeichnen dauert ein paar Millisekunden
     lvgl_port_unlock();
-    const float f = 1.0f / (1 << (FINE - z));
-    const int32_t x = left * (1 << (FINE - z)), y = top * (1 << (FINE - z));      // zuerst abziehen: float kennt nur 24 Bit
-    for (int pass = 0; pass < 2; pass++)
-        for (size_t i = 1; i < r.size(); i++)
-            stroke(to, (r[i - 1].x - x) * f, (r[i - 1].y - y) * f, (r[i].x - x) * f, (r[i].y - y) * f, pass ? 4 : 6, lv_color_hex(pass ? 0x2962FF : 0xFFFFFF));
-    return r.size() > 1;
+    for (int pass = 0; pass < 2; pass++) {
+        float ax, ay, bx, by;
+        for (size_t i = 0; i < r.size(); i++, ax = bx, ay = by) {
+            v.toScreen(r[i].x, r[i].y, bx, by);
+            if (i) stroke(to, v.w, v.h, ax, ay, bx, by, pass ? 5 : 7, lv_color_hex(pass ? 0x2962FF : 0xFFFFFF));
+        }
+    }
 }
 
 // ---------- Ziele ----------
